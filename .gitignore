@@ -1,0 +1,33 @@
+﻿# Built application & package files
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Build and cache directories
+.gradle/
+build/
+app/build/
+bin/
+gen/
+out/
+
+# Local machine configuration file (SDK paths, local secrets)
+local.properties
+
+# Log Files
+*.log
+
+# Android Studio & IntelliJ IDEA
+.idea/
+*.iml
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
