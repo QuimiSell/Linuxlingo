@@ -10,6 +10,9 @@ sealed class VirtualNode(
     open var group: String = "usuario",
     open var modifiedTime: String = "Sep 12 12:00"
 ) {
+    /** Big O Optimization: Parent pointer allows O(1) ancestor resolution instead of O(V) full tree search */
+    var parent: VirtualDirectory? = null
+
     abstract val isDirectory: Boolean
     abstract val size: Long
 
@@ -77,14 +80,14 @@ class VirtualFileSystem {
 
         // /etc
         val etc = mkdirPath("/etc", owner = "root", group = "root")
-        touch(etc, "hostname", "linuxlingo\n", permissions = 0x1A4, owner = "root", group = "root")
+        touch(etc, "hostname", "linuxsellq\n", permissions = 0x1A4, owner = "root", group = "root")
         touch(
             etc, "os-release",
-            """NAME="LinuxLingo OS"
-VERSION="2.5 (Debian GNU/Linux 12 bookworm)"
-ID=linuxlingo
+            """NAME="LinuxSellQ OS"
+VERSION="3.0 (Debian GNU/Linux 12 bookworm)"
+ID=linuxsellq
 ID_LIKE=debian
-HOME_URL="https://linuxlingo.app"
+HOME_URL="https://linuxsellq.app"
 """.trimIndent(),
             permissions = 0x1A4, owner = "root", group = "root"
         )
@@ -96,7 +99,7 @@ bin:x:2:2:bin:/bin:/usr/sbin/nologin
 sys:x:3:3:sys:/dev:/usr/sbin/nologin
 sync:x:4:65534:sync:/bin:/bin/sync
 www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
-usuario:x:1000:1000:Usuario LinuxLingo,,,:/home/usuario:/bin/bash
+usuario:x:1000:1000:Usuario LinuxSellQ,,,:/home/usuario:/bin/bash
 """.trimIndent(),
             permissions = 0x1A4, owner = "root", group = "root"
         )
@@ -166,7 +169,7 @@ Comandos esenciales:
 """.trimIndent(),
             permissions = 0x1A4, owner = "usuario", group = "usuario"
         )
-        touch(home, "readme.txt", "LinuxLingo v2.5 - Terminal Playground Activo\n", permissions = 0x1A4, owner = "usuario", group = "usuario")
+        touch(home, "readme.txt", "LinuxSellQ v3.0 - Terminal Playground Activo\n", permissions = 0x1A4, owner = "usuario", group = "usuario")
 
         val docs = mkdirPath("/home/usuario/Documentos", owner = "usuario", group = "usuario")
         touch(docs, "cheatsheet.txt", "Linux CheatSheet: pipes |, redirecciones >, grep, sed, awk\n", owner = "usuario")
@@ -227,9 +230,11 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
             val child = current.children[part]
             if (child == null) {
                 val newDir = VirtualDirectory(part, permissions = permissions, owner = owner, group = group)
+                newDir.parent = current
                 current.children[part] = newDir
                 current = newDir
             } else if (child is VirtualDirectory) {
+                child.parent = current
                 current = child
             } else {
                 throw IllegalStateException("'$part' exists and is not a directory")
@@ -257,11 +262,21 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
         return current
     }
 
+    /**
+     * Big O Optimization:
+     * - O(1) direct parent pointer resolution.
+     * - O(V) DFS fallback only if node was dynamically detached.
+     */
     fun getParent(target: VirtualNode): VirtualDirectory? {
         if (target === root) return null
+        target.parent?.let { return it }
+
         fun search(dir: VirtualDirectory): VirtualDirectory? {
             for (child in dir.children.values) {
-                if (child === target) return dir
+                if (child === target) {
+                    target.parent = dir
+                    return dir
+                }
                 if (child is VirtualDirectory) {
                     val found = search(child)
                     if (found != null) return found
@@ -272,15 +287,20 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
         return search(root)
     }
 
+    /**
+     * Big O Optimization:
+     * - Reduces complexity from O(D * V) tree traversals to O(D) pointer ascents.
+     * - Replaces O(D^2) ArrayList.add(0, ...) with O(D) append + asReversed().
+     */
     fun pathToNode(node: VirtualNode): String {
         if (node === root) return "/"
         val segments = mutableListOf<String>()
         var curr: VirtualNode? = node
         while (curr != null && curr !== root) {
-            segments.add(0, curr.name)
-            curr = getParent(curr)
+            segments.add(curr.name)
+            curr = curr.parent ?: getParent(curr)
         }
-        return "/" + segments.joinToString("/")
+        return "/" + segments.asReversed().joinToString("/")
     }
 
     fun touch(
@@ -297,8 +317,73 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
             return existing
         }
         val file = VirtualFile(name, content, permissions = permissions, owner = owner, group = group)
+        file.parent = parent
         parent.children[name] = file
         return file
+    }
+
+    fun copyNode(sourcePath: String, destPath: String, cwd: VirtualDirectory, recursive: Boolean = false): Result<Unit> {
+        val src = findNode(sourcePath, cwd) ?: return Result.failure(IllegalArgumentException("No existe el archivo o el directorio"))
+        if (src is VirtualDirectory && !recursive) {
+            return Result.failure(IllegalArgumentException("omitir el directorio '$sourcePath' (-r no especificado)"))
+        }
+
+        val destNode = findNode(destPath, cwd)
+        val destDir = if (destNode is VirtualDirectory) destNode else {
+            val parentPath = if (destPath.contains("/")) destPath.substringBeforeLast("/") else "."
+            (findNode(parentPath, cwd) as? VirtualDirectory) ?: return Result.failure(IllegalArgumentException("Directorio destino no existe"))
+        }
+
+        val destName = if (destNode is VirtualDirectory) src.name else {
+            if (destPath.contains("/")) destPath.substringAfterLast("/") else destPath
+        }
+
+        if (src is VirtualFile) {
+            val copy = VirtualFile(destName, src.content, src.permissions, src.owner, src.group, "Nov 18 10:00")
+            copy.parent = destDir
+            destDir.children[destName] = copy
+        } else if (src is VirtualDirectory) {
+            val copyDir = VirtualDirectory(destName, src.permissions, src.owner, src.group, "Nov 18 10:00")
+            copyDir.parent = destDir
+            destDir.children[destName] = copyDir
+            fun deepCopy(source: VirtualDirectory, target: VirtualDirectory) {
+                source.children.forEach { (name, child) ->
+                    if (child is VirtualFile) {
+                        val cf = VirtualFile(name, child.content, child.permissions, child.owner, child.group, child.modifiedTime)
+                        cf.parent = target
+                        target.children[name] = cf
+                    } else if (child is VirtualDirectory) {
+                        val cd = VirtualDirectory(name, child.permissions, child.owner, child.group, child.modifiedTime)
+                        cd.parent = target
+                        target.children[name] = cd
+                        deepCopy(child, cd)
+                    }
+                }
+            }
+            deepCopy(src, copyDir)
+        }
+        return Result.success(Unit)
+    }
+
+    fun moveNode(sourcePath: String, destPath: String, cwd: VirtualDirectory): Result<Unit> {
+        val src = findNode(sourcePath, cwd) ?: return Result.failure(IllegalArgumentException("No existe el archivo o el directorio"))
+        val srcParent = getParent(src) ?: return Result.failure(IllegalStateException("No se puede mover el nodo raíz"))
+
+        val destNode = findNode(destPath, cwd)
+        val destDir = if (destNode is VirtualDirectory) destNode else {
+            val parentPath = if (destPath.contains("/")) destPath.substringBeforeLast("/") else "."
+            (findNode(parentPath, cwd) as? VirtualDirectory) ?: return Result.failure(IllegalArgumentException("Directorio destino no existe"))
+        }
+
+        val destName = if (destNode is VirtualDirectory) src.name else {
+            if (destPath.contains("/")) destPath.substringAfterLast("/") else destPath
+        }
+
+        srcParent.children.remove(src.name)
+        src.name = destName
+        src.parent = destDir
+        destDir.children[destName] = src
+        return Result.success(Unit)
     }
 
     fun removeNode(path: String, cwd: VirtualDirectory, recursive: Boolean = false): Result<Unit> {

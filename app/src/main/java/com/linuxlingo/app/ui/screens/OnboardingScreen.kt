@@ -1,12 +1,8 @@
 package com.linuxlingo.app.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,36 +12,32 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.linuxlingo.app.data.ProgressRepository
 import com.linuxlingo.app.data.Question
 import com.linuxlingo.app.data.QuestionBuilders
+import com.linuxlingo.app.ui.components.KeyButton
+import com.linuxlingo.app.ui.components.KeyTone
+import com.linuxlingo.app.ui.components.ProgressTrack
 import com.linuxlingo.app.ui.components.ResponsiveContainer
-import com.linuxlingo.app.ui.theme.GreenDark
-import com.linuxlingo.app.ui.theme.GreenPrimary
-import com.linuxlingo.app.ui.theme.GreenSurface
-import com.linuxlingo.app.ui.theme.LinuxBorder
+import com.linuxlingo.app.ui.components.Tux
+import com.linuxlingo.app.ui.components.TuxMood
 import com.linuxlingo.app.ui.theme.LinuxCard
-import com.linuxlingo.app.ui.theme.LinuxPurple
+import com.linuxlingo.app.ui.theme.LinuxPurpleGlow
+import com.linuxlingo.app.ui.theme.LinuxPurpleLight
+import com.linuxlingo.app.ui.theme.TextPrimary
 import com.linuxlingo.app.ui.theme.TextSecondary
 import com.linuxlingo.app.ui.util.WindowInfo
 
@@ -119,7 +111,6 @@ fun OnboardingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
-                .background(MaterialTheme.colorScheme.background)
                 .padding(windowInfo.horizontalPadding)
         ) {
             when (step) {
@@ -161,48 +152,32 @@ fun OnboardingScreen(
 @Composable
 private fun WelcomeStep(onKnowsLinux: (Boolean) -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = Modifier.fillMaxSize().padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("🐧", fontSize = 80.sp)
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            "¡Bienvenido a LinuxLingo!",
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-            color = GreenDark,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            "Aprende Linux jugando, con ejercicios interactivos y una terminal simulada.",
-            textAlign = TextAlign.Center,
-            color = TextSecondary,
-            fontSize = 16.sp,
-            lineHeight = 24.sp,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        Spacer(modifier = Modifier.height(48.dp))
-        Text("¿Ya conoces Linux?", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = GreenDark)
-        Spacer(modifier = Modifier.height(16.dp))
-        Button(
-            onClick = { onKnowsLinux(true) },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LinuxPurple),
-            shape = RoundedCornerShape(16.dp)
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Text("Sí, quiero una prueba de nivel", fontWeight = FontWeight.Bold)
+            Tux(width = 176.dp, mood = TuxMood.Happy)
+            Spacer(Modifier.height(32.dp))
+            Text("LinuxSellQ", style = MaterialTheme.typography.displaySmall, color = TextPrimary)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Aprende Linux desde cero hasta administrar servidores, con lecciones de tres minutos y una terminal de práctica.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextSecondary
+            )
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        Button(
-            onClick = { onKnowsLinux(false) },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = GreenPrimary),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text("No, empezar desde cero", fontWeight = FontWeight.Bold)
-        }
+        Text("¿Has usado Linux antes?", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+        Spacer(Modifier.height(16.dp))
+        KeyButton("No, empezar desde cero", { onKnowsLinux(false) }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(10.dp))
+        KeyButton(
+            "Sí, hacer la prueba de nivel", { onKnowsLinux(true) }, Modifier.fillMaxWidth(), tone = KeyTone.Neutral
+        )
     }
 }
 
@@ -215,117 +190,83 @@ private fun PlacementStep(
     onSelect: (Int) -> Unit,
     onNext: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(vertical = 24.dp)) {
-        Text("Prueba de nivel", fontWeight = FontWeight.Bold, color = GreenDark, fontSize = 14.sp)
-        LinearProgressIndicator(
-            progress = { (questionIndex + 1).toFloat() / total },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).height(8.dp),
-            color = LinuxPurple
+    Column(Modifier.fillMaxSize().padding(vertical = 16.dp)) {
+        Text(
+            "Prueba de nivel · ${questionIndex + 1} de $total",
+            style = MaterialTheme.typography.labelMedium,
+            color = TextSecondary
         )
-        Text("Pregunta ${questionIndex + 1} de $total", color = TextSecondary, fontSize = 13.sp)
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(Modifier.height(10.dp))
+        ProgressTrack((questionIndex + 1f) / total)
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = LinuxCard),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text(
-                question.text,
-                modifier = Modifier.padding(24.dp),
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                lineHeight = 26.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Spacer(Modifier.height(28.dp))
+            Text(question.text, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+            Spacer(Modifier.height(20.dp))
             question.options.forEachIndexed { index, option ->
-                val isSelected = selectedOption == index
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                        .border(2.dp, if (isSelected) LinuxPurple else LinuxBorder, RoundedCornerShape(14.dp))
-                        .background(
-                            if (isSelected) LinuxPurple.copy(0.15f) else LinuxCard,
-                            RoundedCornerShape(14.dp)
-                        )
-                        .clickable { onSelect(index) }
-                        .padding(18.dp)
+                val selected = selectedOption == index
+                Surface(
+                    selected = selected,
+                    onClick = { onSelect(index) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) LinuxPurpleGlow else LinuxCard,
+                    border = if (selected) BorderStroke(2.dp, LinuxPurpleLight) else null
                 ) {
-                    Text(option.text, fontSize = 16.sp)
+                    Text(
+                        option.text,
+                        modifier = Modifier.padding(18.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextPrimary
+                    )
                 }
             }
         }
 
-        Button(
+        Spacer(Modifier.height(12.dp))
+        KeyButton(
+            text = if (questionIndex < total - 1) "Siguiente" else "Ver resultado",
             onClick = onNext,
             enabled = selectedOption >= 0,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LinuxPurple),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text(
-                if (questionIndex < total - 1) "SIGUIENTE" else "VER RESULTADO",
-                fontWeight = FontWeight.Bold
-            )
-        }
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Composable
-private fun ResultStep(
-    knowsLinux: Boolean,
-    score: Int,
-    total: Int,
-    onContinue: () -> Unit
-) {
-    val levelText = when {
-        !knowsLinux -> "Empezarás desde el nivel básico. ¡Perfecto para aprender paso a paso!"
-        score >= 5 -> "¡Excelente! Saltarás algunas lecciones iniciales."
-        score >= 3 -> "¡Buen nivel! Comenzarás con un avance moderado."
-        else -> "Empezarás desde el principio para reforzar fundamentos."
-    }
+private fun ResultStep(knowsLinux: Boolean, score: Int, total: Int, onContinue: () -> Unit) {
+    // Debe describir lo que hace ProgressRepository.applyPlacementSkip
+    val skipped = if (knowsLinux) ProgressRepository.lessonsSkippedForScore(score) else 0
 
     Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        modifier = Modifier.fillMaxSize().padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(if (knowsLinux) "📊" else "🚀", fontSize = 72.sp)
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            if (knowsLinux) "Resultado: $score / $total" else "¡Listo para aprender!",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = GreenDark
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = GreenSurface),
-            shape = RoundedCornerShape(16.dp)
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
+            Tux(width = 160.dp, mood = TuxMood.Celebrating)
+            Spacer(Modifier.height(28.dp))
             Text(
-                levelText,
-                modifier = Modifier.padding(24.dp),
+                if (knowsLinux) "$score de $total aciertos" else "Todo listo",
+                style = MaterialTheme.typography.headlineLarge,
+                color = TextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                when {
+                    !knowsLinux -> "Tu primera lección explica qué es Linux. No necesitas saber nada antes."
+                    skipped > 0 -> "Damos por superadas las primeras $skipped lecciones. Puedes repasarlas cuando quieras."
+                    else -> "Empezarás por la primera lección para fijar bien los fundamentos."
+                },
                 textAlign = TextAlign.Center,
-                fontSize = 16.sp,
-                lineHeight = 24.sp,
-                color = GreenDark
+                style = MaterialTheme.typography.bodyLarge,
+                color = TextSecondary
             )
         }
-        Spacer(modifier = Modifier.height(32.dp))
-        Button(
-            onClick = onContinue,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LinuxPurple),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text("¡EMPEZAR!", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        }
+        KeyButton("Empezar", onContinue, Modifier.fillMaxWidth())
     }
 }

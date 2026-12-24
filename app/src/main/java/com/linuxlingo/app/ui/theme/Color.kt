@@ -2,36 +2,36 @@ package com.linuxlingo.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Tema Linux: morado Manjaro + negro terminal
-val LinuxPurple = Color(0xFF7C3AED)
-val LinuxPurpleDark = Color(0xFF5B21B6)
-val LinuxPurpleLight = Color(0xFFA78BFA)
-val LinuxPurpleGlow = Color(0xFF4C1D95)
+// Marca: violeta para las acciones, ámbar (el pico de Tux) para señalar "dónde estás".
+val LinuxPurple = Color(0xFF7655F5)
+val LinuxPurpleDark = Color(0xFF4C31B8)
+val LinuxPurpleLight = Color(0xFFB9A8FF)
+val LinuxPurpleGlow = Color(0xFF2A2250)
+val LinuxAccent = Color(0xFFFFC04D)
+val LinuxAccentDark = Color(0xFFC98A1B)
 
-val LinuxBackground = Color(0xFF0D0D12)
-val LinuxSurface = Color(0xFF16161F)
-val LinuxCard = Color(0xFF1E1E2A)
-val LinuxBorder = Color(0xFF2E2E3A)
-val LinuxAccent = Color(0xFF22D3EE)
+// Superficies, de la más profunda a la más elevada
+val LinuxBackground = Color(0xFF100F16)
+val LinuxSurface = Color(0xFF17161F)
+val LinuxCard = Color(0xFF1E1D28)
+val LinuxCardHigh = Color(0xFF292837)
+val LinuxBorder = Color(0xFF32303F)
 
-val RedHeart = Color(0xFFFF4B4B)
-val GreenSuccess = Color(0xFF10B981)
-val OrangeStreak = Color(0xFFFF9600)
-val BlueXp = Color(0xFF22D3EE)
-val PurpleLevel = Color(0xFFC084FC)
+// Significado
+val GreenSuccess = Color(0xFF3FCF8E)
+val GreenSuccessDark = Color(0xFF23885B)
+val RedHeart = Color(0xFFFF6B6B)
+val RedHeartDark = Color(0xFFB03A3A)
+val OrangeStreak = Color(0xFFFF9447)
+val BlueXp = Color(0xFF6CC4FF)
 
-val TextPrimary = Color(0xFFF0F0F5)
-val TextSecondary = Color(0xFF9CA3AF)
-val LockedGray = Color(0xFF4B5563)
-val PathLine = Color(0xFF3B3260)
+// Texto
+val TextPrimary = Color(0xFFF3F1FA)
+val TextSecondary = Color(0xFFA9A6B8)
+val TextOnAccent = Color(0xFF1B1405)
+val LockedGray = Color(0xFF7C798C)
 
 val TerminalBackground = Color(0xFF0A0A0F)
-val TerminalText = Color(0xFFE2E8F0)
-val TerminalPrompt = Color(0xFF22D3EE)
-
-// Alias para compatibilidad con el código existente
-val GreenPrimary = LinuxPurple
-val GreenDark = LinuxPurpleDark
-val GreenLight = LinuxPurpleLight
-val GreenBackground = LinuxBackground
-val GreenSurface = LinuxSurface
+val TerminalPanel = Color(0xFF15141D)
+val TerminalText = Color(0xFFE4E2EE)
+val TerminalPrompt = Color(0xFF3FCF8E)

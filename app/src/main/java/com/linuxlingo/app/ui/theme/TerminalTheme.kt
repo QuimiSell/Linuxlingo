@@ -12,13 +12,13 @@ enum class TerminalThemeType(
     val cardBackground: Color
 ) {
     CYBERPUNK(
-        displayName = "Cyberpunk Neon",
-        background = Color(0xFF09090E),
-        promptColor = Color(0xFF22D3EE),
-        textColor = Color(0xFFE2E8F0),
-        accentColor = Color(0xFFA78BFA),
-        errorColor = Color(0xFFFF4B4B),
-        cardBackground = Color(0xFF13131F)
+        displayName = "LinuxSellQ",
+        background = LinuxBackground,
+        promptColor = TerminalPrompt,
+        textColor = TerminalText,
+        accentColor = LinuxPurpleLight,
+        errorColor = RedHeart,
+        cardBackground = LinuxCard
     ),
     MATRIX(
         displayName = "Matrix Hacker",
@@ -52,8 +52,11 @@ enum class TerminalThemeType(
         background = Color(0xFF300A24),
         promptColor = Color(0xFFE95420),
         textColor = Color(0xFFFFFFFF),
-        accentColor = Color(0xFF77216F),
+        accentColor = Color(0xFFF08A5D),
         errorColor = Color(0xFFFF3333),
         cardBackground = Color(0xFF431333)
-    )
+    );
+
+    /** Todos los acentos son claros, así que el texto encima va oscuro. */
+    val onAccent: Color get() = background
 }

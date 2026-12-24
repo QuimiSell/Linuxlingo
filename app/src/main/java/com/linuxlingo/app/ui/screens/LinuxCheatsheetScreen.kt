@@ -3,13 +3,15 @@ package com.linuxlingo.app.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,14 +23,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -37,23 +38,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.linuxlingo.app.ui.components.Panel
 import com.linuxlingo.app.ui.components.ResponsiveContainer
-import com.linuxlingo.app.ui.theme.BlueXp
+import com.linuxlingo.app.ui.components.Tux
+import com.linuxlingo.app.ui.components.TuxMood
+import com.linuxlingo.app.ui.theme.GreenSuccess
+import com.linuxlingo.app.ui.theme.JetBrainsMono
 import com.linuxlingo.app.ui.theme.LinuxAccent
 import com.linuxlingo.app.ui.theme.LinuxCard
 import com.linuxlingo.app.ui.theme.LinuxPurple
 import com.linuxlingo.app.ui.theme.LinuxPurpleLight
 import com.linuxlingo.app.ui.theme.TerminalBackground
+import com.linuxlingo.app.ui.theme.TerminalText
 import com.linuxlingo.app.ui.theme.TextPrimary
 import com.linuxlingo.app.ui.theme.TextSecondary
 import com.linuxlingo.app.ui.util.WindowInfo
@@ -178,7 +184,10 @@ fun LinuxCheatsheetScreen(
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = ClipData.newPlainText("Linux Command", text)
         clipboard.setPrimaryClip(clip)
-        Toast.makeText(context, "Copiado: $text", Toast.LENGTH_SHORT).show()
+        // Desde Android 13 el sistema ya muestra su propio aviso al copiar
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(context, "Copiado: $text", Toast.LENGTH_SHORT).show()
+        }
     }
 
     ResponsiveContainer(windowInfo = windowInfo, modifier = modifier) {
@@ -189,16 +198,15 @@ fun LinuxCheatsheetScreen(
                 .padding(horizontal = windowInfo.horizontalPadding, vertical = 16.dp)
         ) {
             Text(
-                "Manual de Bolsillo 📚",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
+                "Manual",
+                style = MaterialTheme.typography.headlineLarge,
                 color = TextPrimary
             )
             Text(
-                "Chuletario interactivo de comandos esenciales con ejemplos prácticos.",
-                fontSize = 13.sp,
+                "Los comandos esenciales, con sus opciones y ejemplos para copiar.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
-                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+                modifier = Modifier.padding(top = 6.dp, bottom = 16.dp)
             )
 
             // Search Bar
@@ -206,13 +214,13 @@ fun LinuxCheatsheetScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Buscar comando, flag o ejemplo...", color = TextSecondary) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = LinuxAccent) },
+                placeholder = { Text("Buscar un comando", color = TextSecondary) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = LinuxAccent,
-                    unfocusedBorderColor = Color(0xFF2E2E3A),
+                    focusedBorderColor = LinuxPurpleLight,
+                    unfocusedBorderColor = Color.Transparent,
                     focusedContainerColor = LinuxCard,
                     unfocusedContainerColor = LinuxCard
                 )
@@ -229,17 +237,15 @@ fun LinuxCheatsheetScreen(
                     val isSelected = cat == selectedCategory
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (isSelected) LinuxPurple else LinuxCard)
-                            .border(1.dp, if (isSelected) LinuxPurpleLight else Color(0xFF2E2E3A), RoundedCornerShape(20.dp))
-                            .clickable { selectedCategory = cat }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .selectable(selected = isSelected, role = Role.Tab) { selectedCategory = cat }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
                     ) {
                         Text(
                             text = cat,
-                            color = if (isSelected) Color.White else TextSecondary,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 13.sp
+                            color = if (isSelected) Color.White else TextPrimary,
+                            style = MaterialTheme.typography.titleSmall
                         )
                     }
                 }
@@ -250,9 +256,23 @@ fun LinuxCheatsheetScreen(
             // Command Cards List
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(filteredCommands) { cmd ->
+                if (filteredCommands.isEmpty()) {
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 40.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Tux(width = 96.dp, mood = TuxMood.Sad)
+                            Spacer(Modifier.height(16.dp))
+                            Text("Ningún comando coincide", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("Prueba con otra palabra o cambia de categoría.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                    }
+                }
+                items(filteredCommands, key = { it.name }) { cmd ->
                     CheatsheetCard(cmd = cmd, onCopy = { copyToClipboard(it) })
                 }
             }
@@ -262,97 +282,57 @@ fun LinuxCheatsheetScreen(
 
 @Composable
 private fun CheatsheetCard(cmd: CheatsheetCommand, onCopy: (String) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = LinuxCard),
-        shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2E2E3A))
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+    var expanded by rememberSaveable(cmd.name) { mutableStateOf(false) }
+    Panel(Modifier.fillMaxWidth().animateContentSize(), onClick = { expanded = !expanded }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(cmd.name, style = MaterialTheme.typography.headlineSmall, color = LinuxAccent, modifier = Modifier.weight(1f))
+            Text(cmd.category, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                if (expanded) "Contraer" else "Ver opciones y ejemplos",
+                tint = TextSecondary,
+                modifier = Modifier.padding(start = 8.dp).rotate(if (expanded) 180f else 0f)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(cmd.description, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+        if (!expanded) return@Panel
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            cmd.syntax,
+            style = MaterialTheme.typography.bodyMedium,
+            fontFamily = JetBrainsMono,
+            color = TerminalText,
+            modifier = Modifier.fillMaxWidth().background(TerminalBackground, RoundedCornerShape(12.dp)).padding(12.dp)
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("Opciones", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        cmd.flags.forEach { (flag, desc) ->
+            Row(Modifier.padding(top = 8.dp)) {
+                Text(flag, style = MaterialTheme.typography.bodyMedium, fontFamily = JetBrainsMono, color = LinuxPurpleLight, modifier = Modifier.width(112.dp).padding(end = 8.dp))
+                Text(desc, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, modifier = Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Ejemplos", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        cmd.examples.forEach { (code, desc) ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = cmd.name,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LinuxAccent,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(LinuxPurple.copy(alpha = 0.2f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(cmd.category, color = LinuxPurpleLight, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                IconButton(
-                    onClick = { onCopy(cmd.name) },
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copiar", tint = TextSecondary, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            Text(cmd.description, fontSize = 13.5.sp, color = TextPrimary, modifier = Modifier.padding(vertical = 6.dp))
-
-            // Syntax Box
-            Box(
-                modifier = Modifier
+                Modifier
                     .fillMaxWidth()
-                    .background(TerminalBackground, RoundedCornerShape(8.dp))
-                    .padding(8.dp)
+                    .padding(top = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TerminalBackground)
+                    .clickable(onClickLabel = "Copiar") { onCopy(code) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "$ ${cmd.syntax}",
-                    color = Color(0xFF22D3EE),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp
-                )
-            }
-
-            // Flags
-            if (cmd.flags.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Banderas más usadas:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = TextSecondary)
-                cmd.flags.forEach { (flag, desc) ->
-                    Row(modifier = Modifier.padding(top = 2.dp)) {
-                        Text(flag, color = BlueXp, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp))
-                        Text(desc, color = TextSecondary, fontSize = 12.sp)
-                    }
+                Column(Modifier.weight(1f)) {
+                    Text(code, style = MaterialTheme.typography.bodyMedium, fontFamily = JetBrainsMono, color = GreenSuccess)
+                    Text(desc, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
-            }
-
-            // Examples
-            if (cmd.examples.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Ejemplos prácticos:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = TextSecondary)
-                cmd.examples.forEach { (code, desc) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF13131A))
-                            .clickable { onCopy(code) }
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(code, color = Color(0xFF10B981), fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                            Text(desc, color = TextSecondary, fontSize = 11.5.sp)
-                        }
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp))
-                    }
-                }
+                Spacer(Modifier.width(10.dp))
+                Icon(Icons.Default.ContentCopy, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
             }
         }
     }

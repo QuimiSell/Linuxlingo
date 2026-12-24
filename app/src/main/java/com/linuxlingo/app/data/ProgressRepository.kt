@@ -1,4 +1,4 @@
-package com.linuxlingo.app.data
+﻿package com.linuxlingo.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -28,19 +28,41 @@ data class UserProgress(
     val correctCommands: Int = 0,
     val hasCompletedOnboarding: Boolean = false,
     val placementScore: Int = 0,
-    val completedMissions: Set<String> = emptySet()
+    val completedMissions: Set<String> = emptySet(),
+    val username: String = "Linux Learner",
+    val devUnlockAllLevels: Boolean = false,
+    val devUnlockAllLessons: Boolean = false
 ) {
+  val isOwnerTokenActive: Boolean
+    get() = username.trim().equals(ProgressRepository.OWNER_TOKEN, ignoreCase = true)
+
+  /** Racha y XP diario tal como cuentan hoy; los campos guardados pueden ser de otro día. */
+  val activeStreak: Int
+    get() = ProgressRules.activeStreak(streak, lastActivityDate, LocalDate.now())
+  val todayXp: Int
+    get() = ProgressRules.dailyXp(dailyXp, dailyXpDate, LocalDate.now())
+
   fun millisUntilNextHeart(): Long {
+    if (isOwnerTokenActive) return 0L
     if (hearts >= ProgressRepository.MAX_HEARTS || nextHeartRegenMs <= 0L) return 0L
     return (nextHeartRegenMs - System.currentTimeMillis()).coerceAtLeast(0L)
   }
 }
 
-class ProgressRepository(context: Context) {
+class ProgressRepository(
+    context: Context,
+    private val progressionPolicy: IProgressionPolicy = SequentialProgressionPolicy()
+) : IProgressRepository {
 
   private val appContext = context.applicationContext
 
   companion object {
+    const val OWNER_TOKEN = "ClaveDeCreador"
+    const val DEFAULT_USERNAME = "Linux Learner"
+    const val MAX_USERNAME_LENGTH = 24
+    private const val KEY_USERNAME = "username"
+    private const val KEY_DEV_UNLOCK_LEVELS = "dev_unlock_all_levels"
+    private const val KEY_DEV_UNLOCK_LESSONS = "dev_unlock_all_lessons"
     private const val KEY_XP = "xp"
     private const val KEY_LEVEL = "level"
     private const val KEY_STREAK = "streak"
@@ -65,13 +87,29 @@ class ProgressRepository(context: Context) {
     const val XP_PER_LEVEL = 100
     const val DAILY_XP_GOAL = 50
     const val MAX_CROWNS = 3
+
+    /** Lecciones que se dan por superadas según los aciertos de la prueba de nivel. */
+    fun lessonsSkippedForScore(score: Int): Int = when {
+      score >= 6 -> 8
+      score >= 4 -> 5
+      score >= 2 -> 2
+      else -> 0
+    }
+
+    private val defaultPolicy: IProgressionPolicy = SequentialProgressionPolicy()
+
+    fun isLessonUnlocked(lessonId: String, progress: UserProgress): Boolean =
+      defaultPolicy.isLessonUnlocked(lessonId, progress)
+
+    fun isLevelUnlocked(levelId: String, progress: UserProgress): Boolean =
+      defaultPolicy.isLevelUnlocked(levelId, progress)
   }
 
-  private val prefs: SharedPreferences = AppSecurity.createEncryptedPreferences(context)
+  private val prefs: SharedPreferences = AppSecurity.getEncryptedPreferences(context)
   private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
   private val _progress = MutableStateFlow(readProgress())
-  val progress: StateFlow<UserProgress> = _progress.asStateFlow()
+  override val progress: StateFlow<UserProgress> = _progress.asStateFlow()
 
   private fun refresh() {
     _progress.value = readProgress()
@@ -81,7 +119,7 @@ class ProgressRepository(context: Context) {
     applyHeartRegeneration()
     return UserProgress(
     xp = prefs.getInt(KEY_XP, 0),
-    level = prefs.getInt(KEY_LEVEL, 1),
+    level = ProgressRules.levelFor(prefs.getInt(KEY_XP, 0)),
     streak = prefs.getInt(KEY_STREAK, 0),
     hearts = prefs.getInt(KEY_HEARTS, MAX_HEARTS),
     nextHeartRegenMs = prefs.getLong(KEY_NEXT_HEART_REGEN, 0L),
@@ -97,15 +135,27 @@ class ProgressRepository(context: Context) {
     correctCommands = prefs.getInt(KEY_COMMANDS, 0),
     hasCompletedOnboarding = prefs.getBoolean(KEY_ONBOARDING, false),
     placementScore = prefs.getInt(KEY_PLACEMENT, 0),
-    completedMissions = prefs.getStringSet(KEY_COMPLETED_MISSIONS, emptySet()) ?: emptySet()
+    completedMissions = prefs.getStringSet(KEY_COMPLETED_MISSIONS, emptySet()) ?: emptySet(),
+    username = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME,
+    devUnlockAllLevels = if ((prefs.getString(KEY_USERNAME, "") ?: "").trim().equals(OWNER_TOKEN, ignoreCase = true)) prefs.getBoolean(KEY_DEV_UNLOCK_LEVELS, true) else false,
+    devUnlockAllLessons = if ((prefs.getString(KEY_USERNAME, "") ?: "").trim().equals(OWNER_TOKEN, ignoreCase = true)) prefs.getBoolean(KEY_DEV_UNLOCK_LESSONS, true) else false
   )
   }
 
-  suspend fun syncHeartRegeneration() = withContext(Dispatchers.IO) {
+  override suspend fun syncHeartRegeneration() = withContext(Dispatchers.IO) {
     if (applyHeartRegeneration()) refresh()
   }
 
   private fun applyHeartRegeneration(): Boolean {
+    val currentUsername = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME
+    if (currentUsername.trim().equals(OWNER_TOKEN, ignoreCase = true)) {
+      if (prefs.getInt(KEY_HEARTS, MAX_HEARTS) < MAX_HEARTS) {
+        prefs.edit().putInt(KEY_HEARTS, MAX_HEARTS).putLong(KEY_NEXT_HEART_REGEN, 0L).apply()
+        return true
+      }
+      return false
+    }
+
     var hearts = prefs.getInt(KEY_HEARTS, MAX_HEARTS)
     var nextRegen = prefs.getLong(KEY_NEXT_HEART_REGEN, 0L)
     val now = System.currentTimeMillis()
@@ -142,32 +192,26 @@ class ProgressRepository(context: Context) {
     }
   }
 
-  suspend fun addPracticeXp(xp: Int, commandCorrectCount: Int): Set<String> = withContext(Dispatchers.IO) {
+  override suspend fun addPracticeXp(xp: Int, commandCorrectCount: Int): Set<String> = withContext(Dispatchers.IO) {
     val editor = prefs.edit()
-    resetDailyIfNeeded(editor)
-    val newXp = prefs.getInt(KEY_XP, 0) + xp
-    editor.putInt(KEY_XP, newXp)
-    editor.putInt(KEY_LEVEL, calculateLevel(newXp))
-    editor.putInt(KEY_DAILY_XP, prefs.getInt(KEY_DAILY_XP, 0) + xp)
-    editor.putString(KEY_DAILY_DATE, today())
+    addXp(editor, xp)
     if (commandCorrectCount > 0) {
       editor.putInt(KEY_COMMANDS, prefs.getInt(KEY_COMMANDS, 0) + commandCorrectCount)
     }
     updateStreak(editor)
-    val achievements = checkAchievements(editor)
     editor.apply()
+    val achievements = awardAchievements()
     refresh()
     achievements
   }
 
-  suspend fun completeLesson(
+  override suspend fun completeLesson(
     lessonId: String,
     xpReward: Int,
     perfect: Boolean,
     commandCorrectCount: Int
   ): Set<String> = withContext(Dispatchers.IO) {
     val editor = prefs.edit()
-    resetDailyIfNeeded(editor)
 
     val completed = (prefs.getStringSet(KEY_COMPLETED, emptySet()) ?: emptySet()).toMutableSet()
     val firstTime = lessonId !in completed
@@ -179,12 +223,8 @@ class ProgressRepository(context: Context) {
     if (currentCrowns < MAX_CROWNS) crowns[lessonId] = (currentCrowns + 1).coerceAtMost(MAX_CROWNS)
     editor.putStringSet(KEY_CROWNS, serializeCrowns(crowns))
 
-    val xpToAdd = if (firstTime) xpReward else (xpReward / 3).coerceAtLeast(3)
-    val newXp = prefs.getInt(KEY_XP, 0) + xpToAdd
-    editor.putInt(KEY_XP, newXp)
-    editor.putInt(KEY_LEVEL, calculateLevel(newXp))
-    editor.putInt(KEY_DAILY_XP, prefs.getInt(KEY_DAILY_XP, 0) + xpToAdd)
-    editor.putString(KEY_DAILY_DATE, today())
+    val xpToAdd = ProgressRules.lessonXp(xpReward, firstTime)
+    addXp(editor, xpToAdd)
 
     if (commandCorrectCount > 0) {
       editor.putInt(KEY_COMMANDS, prefs.getInt(KEY_COMMANDS, 0) + commandCorrectCount)
@@ -193,39 +233,39 @@ class ProgressRepository(context: Context) {
 
     updateStreak(editor)
     unlockLevels(editor, completed)
-    val achievements = checkAchievements(editor)
     editor.apply()
+    val achievements = awardAchievements()
     refresh()
     achievements
   }
 
-  suspend fun completeMission(
+  override suspend fun completeMission(
     missionId: String,
     xpReward: Int
   ): Set<String> = withContext(Dispatchers.IO) {
     val editor = prefs.edit()
-    resetDailyIfNeeded(editor)
 
     val completed = (prefs.getStringSet(KEY_COMPLETED_MISSIONS, emptySet()) ?: emptySet()).toMutableSet()
     val firstTime = missionId !in completed
     if (firstTime) completed.add(missionId)
     editor.putStringSet(KEY_COMPLETED_MISSIONS, completed)
 
-    val xpToAdd = if (firstTime) xpReward else (xpReward / 4).coerceAtLeast(5)
-    val newXp = prefs.getInt(KEY_XP, 0) + xpToAdd
-    editor.putInt(KEY_XP, newXp)
-    editor.putInt(KEY_LEVEL, calculateLevel(newXp))
-    editor.putInt(KEY_DAILY_XP, prefs.getInt(KEY_DAILY_XP, 0) + xpToAdd)
-    editor.putString(KEY_DAILY_DATE, today())
+    val xpToAdd = ProgressRules.missionXp(xpReward, firstTime)
+    addXp(editor, xpToAdd)
 
     updateStreak(editor)
-    val achievements = checkAchievements(editor)
     editor.apply()
+    val achievements = awardAchievements()
     refresh()
     achievements
   }
 
-  suspend fun loseHeart(): Int = withContext(Dispatchers.IO) {
+  override suspend fun loseHeart(): Int = withContext(Dispatchers.IO) {
+    val currentUsername = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME
+    if (currentUsername.trim().equals(OWNER_TOKEN, ignoreCase = true)) {
+      // Dueño del sistema: token ClaveDeCreador activo, vidas infinitas
+      return@withContext MAX_HEARTS
+    }
     applyHeartRegeneration()
     val current = prefs.getInt(KEY_HEARTS, MAX_HEARTS)
     val remaining = (current - 1).coerceAtLeast(0)
@@ -237,12 +277,53 @@ class ProgressRepository(context: Context) {
     remaining
   }
 
-  suspend fun resetProgress() = withContext(Dispatchers.IO) {
+    override suspend fun setDevUnlockAllLevels(enabled: Boolean) = withContext(Dispatchers.IO) {
+    prefs.edit().putBoolean(KEY_DEV_UNLOCK_LEVELS, enabled).apply()
+    refresh()
+  }
+
+  override suspend fun setDevUnlockAllLessons(enabled: Boolean) = withContext(Dispatchers.IO) {
+    prefs.edit().putBoolean(KEY_DEV_UNLOCK_LESSONS, enabled).apply()
+    refresh()
+  }
+
+  override suspend fun devCompleteAllLessons(levelId: String) = withContext(Dispatchers.IO) {
+    val level = CourseData.getLevelById(levelId) ?: return@withContext
+    val current = (prefs.getStringSet(KEY_COMPLETED, emptySet()) ?: emptySet()).toMutableSet()
+    level.allLessons.forEach { current.add(it.id) }
+    val editor = prefs.edit().putStringSet(KEY_COMPLETED, current)
+    unlockLevels(editor, current)
+    editor.apply()
+    refresh()
+  }
+
+  override suspend fun devResetLessonsToSequential() = withContext(Dispatchers.IO) {
+    prefs.edit()
+      .putBoolean(KEY_DEV_UNLOCK_LEVELS, false)
+      .putBoolean(KEY_DEV_UNLOCK_LESSONS, false)
+      .putStringSet(KEY_COMPLETED, emptySet())
+      .putStringSet(KEY_UNLOCKED_LEVELS, setOf(CourseData.LEVEL_BASIC))
+      .apply()
+    refresh()
+  }
+
+  override suspend fun setUsername(newUsername: String) = withContext(Dispatchers.IO) {
+    val trimmed = newUsername.trim().take(MAX_USERNAME_LENGTH).ifEmpty { DEFAULT_USERNAME }
+    val editor = prefs.edit().putString(KEY_USERNAME, trimmed)
+    if (trimmed.equals(OWNER_TOKEN, ignoreCase = true)) {
+      editor.putInt(KEY_HEARTS, MAX_HEARTS)
+      editor.putLong(KEY_NEXT_HEART_REGEN, 0L)
+    }
+    editor.apply()
+    refresh()
+  }
+
+  override suspend fun resetProgress() = withContext(Dispatchers.IO) {
     prefs.edit().clear().apply()
     refresh()
   }
 
-  suspend fun completeOnboarding(placementScore: Int) = withContext(Dispatchers.IO) {
+  override suspend fun completeOnboarding(placementScore: Int) = withContext(Dispatchers.IO) {
     val editor = prefs.edit()
     editor.putBoolean(KEY_ONBOARDING, true)
     editor.putInt(KEY_PLACEMENT, placementScore)
@@ -253,12 +334,7 @@ class ProgressRepository(context: Context) {
 
   private fun applyPlacementSkip(editor: SharedPreferences.Editor, score: Int) {
     val allLessons = CourseData.getAllLessons().filter { it.type != LessonType.CHECKPOINT }
-    val lessonsToComplete = when {
-      score >= 6 -> allLessons.take(8)
-      score >= 4 -> allLessons.take(5)
-      score >= 2 -> allLessons.take(2)
-      else -> emptyList()
-    }
+    val lessonsToComplete = allLessons.take(lessonsSkippedForScore(score))
     if (lessonsToComplete.isEmpty()) return
 
     val completed = (prefs.getStringSet(KEY_COMPLETED, emptySet()) ?: emptySet()).toMutableSet()
@@ -276,25 +352,19 @@ class ProgressRepository(context: Context) {
   fun hasCompletedOnboarding(): Boolean =
     prefs.getBoolean(KEY_ONBOARDING, false)
 
-  fun exportProgressJson(): String = ProgressBackup.exportToJson(appContext)
+  override fun exportProgressJson(): String = ProgressBackup.exportToJson(appContext)
 
-  suspend fun importProgress(json: String): Boolean = withContext(Dispatchers.IO) {
+  override suspend fun importProgress(json: String): Boolean = withContext(Dispatchers.IO) {
     val ok = ProgressBackup.importFromJson(appContext, json)
     if (ok) refresh()
     ok
   }
 
-  fun isLessonUnlocked(lessonId: String, progress: UserProgress): Boolean {
-    val level = CourseData.getLevelForLesson(lessonId) ?: return false
-    if (level.id !in progress.unlockedLevels) return false
-    val allInLevel = level.allLessons
-    val index = allInLevel.indexOfFirst { it.id == lessonId }
-    if (index <= 0) return true
-    return allInLevel[index - 1].id in progress.completedLessons
-  }
+  override fun isLessonUnlocked(lessonId: String, progress: UserProgress): Boolean =
+    progressionPolicy.isLessonUnlocked(lessonId, progress)
 
-  fun isLevelUnlocked(levelId: String, progress: UserProgress) =
-    levelId in progress.unlockedLevels
+  override fun isLevelUnlocked(levelId: String, progress: UserProgress): Boolean =
+    progressionPolicy.isLevelUnlocked(levelId, progress)
 
   private fun unlockLevels(editor: SharedPreferences.Editor, completed: Set<String>) {
     val unlocked = (prefs.getStringSet(KEY_UNLOCKED_LEVELS, setOf(CourseData.LEVEL_BASIC))
@@ -302,80 +372,40 @@ class ProgressRepository(context: Context) {
     if (CourseData.CHECKPOINT_BASIC in completed) unlocked.add(CourseData.LEVEL_INTERMEDIATE)
     if (CourseData.CHECKPOINT_INTERMEDIATE in completed) unlocked.add(CourseData.LEVEL_ADVANCED)
     if (CourseData.CHECKPOINT_ADVANCED in completed) unlocked.add(CourseData.LEVEL_EXPERT)
+    if (CourseData.CHECKPOINT_EXPERT in completed) unlocked.add(CourseData.LEVEL_MASTER)
     editor.putStringSet(KEY_UNLOCKED_LEVELS, unlocked)
   }
 
-  private fun checkAchievements(editor: SharedPreferences.Editor): Set<String> {
-    val before = (prefs.getStringSet(KEY_ACHIEVEMENTS, emptySet()) ?: emptySet()).toMutableSet()
-    val current = before.toMutableSet()
-    val streak = prefs.getInt(KEY_STREAK, 0)
-    val level = prefs.getInt(KEY_LEVEL, 1)
-    val perfectCount = prefs.getInt(KEY_PERFECT, 0)
-    val commands = prefs.getInt(KEY_COMMANDS, 0)
-    val completed = prefs.getStringSet(KEY_COMPLETED, emptySet()) ?: emptySet()
-    val crowns = parseCrowns(prefs.getStringSet(KEY_CROWNS, emptySet()) ?: emptySet())
-    val dailyXp = prefs.getInt(KEY_DAILY_XP, 0)
-    val threeCrowns = crowns.values.count { it >= MAX_CROWNS }
-
-    fun unlock(id: String) {
-      if (id !in current) {
-        current.add(id)
-        Achievements.byId(id)?.let { editor.putInt(KEY_XP, prefs.getInt(KEY_XP, 0) + it.xpBonus) }
-      }
-    }
-
-    if (completed.isNotEmpty()) unlock("first_lesson")
-    if (streak >= 3) unlock("streak_3")
-    if (streak >= 7) unlock("streak_7")
-    if (streak >= 30) unlock("streak_30")
-    if (level >= 5) unlock("level_5")
-    if (level >= 10) unlock("level_10")
-    if (dailyXp >= DAILY_XP_GOAL) unlock("daily_goal")
-    if (commands >= 25) unlock("commands_25")
-    if (commands >= 75) unlock("commands_75")
-    if (threeCrowns >= 10) unlock("crowns_10")
-    if (perfectCount >= 5) unlock("perfect_5")
-    if (CourseData.CHECKPOINT_BASIC in completed) unlock("checkpoint_1")
-    if (CourseData.isLevelComplete(CourseData.LEVEL_BASIC, completed)) unlock("basic_done")
-    if (CourseData.CHECKPOINT_INTERMEDIATE in completed) unlock("checkpoint_2")
-    if (CourseData.isLevelComplete(CourseData.LEVEL_INTERMEDIATE, completed)) unlock("inter_done")
-    if (CourseData.CHECKPOINT_ADVANCED in completed) unlock("checkpoint_3")
-    if (CourseData.isLevelComplete(CourseData.LEVEL_ADVANCED, completed)) unlock("advanced_done")
-    if (CourseData.CHECKPOINT_EXPERT in completed) unlock("expert_done")
-    if (CourseData.isLevelComplete(CourseData.LEVEL_EXPERT, completed)) unlock("linux_master")
-
-    val missions = prefs.getStringSet(KEY_COMPLETED_MISSIONS, emptySet()) ?: emptySet()
-    if (missions.isNotEmpty()) unlock("mission_first")
-    if (missions.size >= 3) unlock("missions_3")
-    if (missions.size >= SysAdminMissions.allMissions.size) unlock("missions_all")
-
-    editor.putStringSet(KEY_ACHIEVEMENTS, current)
-    editor.putInt(KEY_LEVEL, calculateLevel(prefs.getInt(KEY_XP, 0)))
-    return current - before
+  private fun addXp(editor: SharedPreferences.Editor, xp: Int) {
+    val todayXp = ProgressRules.dailyXp(
+      prefs.getInt(KEY_DAILY_XP, 0), prefs.getString(KEY_DAILY_DATE, "") ?: "", LocalDate.now()
+    )
+    editor.putInt(KEY_XP, prefs.getInt(KEY_XP, 0) + xp)
+    editor.putInt(KEY_LEVEL, ProgressRules.levelFor(prefs.getInt(KEY_XP, 0) + xp))
+    editor.putInt(KEY_DAILY_XP, todayXp + xp)
+    editor.putString(KEY_DAILY_DATE, today())
   }
 
-  private fun resetDailyIfNeeded(editor: SharedPreferences.Editor) {
-    if (prefs.getString(KEY_DAILY_DATE, "") != today()) {
-      editor.putInt(KEY_DAILY_XP, 0)
-      editor.putString(KEY_DAILY_DATE, today())
+  /** Debe llamarse con los cambios ya aplicados: evalúa los logros sobre el estado guardado. */
+  private fun awardAchievements(): Set<String> {
+    val current = readProgress()
+    val awards = ProgressRules.award(current)
+    if (awards.newAchievements.isNotEmpty()) {
+      prefs.edit()
+        .putStringSet(KEY_ACHIEVEMENTS, current.achievements + awards.newAchievements)
+        .putInt(KEY_XP, awards.xp)
+        .putInt(KEY_LEVEL, awards.level)
+        .apply()
     }
+    return awards.newAchievements
   }
 
   private fun today() = LocalDate.now().format(dateFormatter)
 
-  private fun calculateLevel(xp: Int) = (xp / XP_PER_LEVEL) + 1
-
   private fun updateStreak(editor: SharedPreferences.Editor) {
-    val today = today()
     val lastDate = prefs.getString(KEY_LAST_DATE, "") ?: ""
-    val currentStreak = prefs.getInt(KEY_STREAK, 0)
-    val newStreak = when (lastDate) {
-      today -> currentStreak.coerceAtLeast(1)
-      LocalDate.now().minusDays(1).format(dateFormatter) -> currentStreak + 1
-      else -> 1
-    }
-    editor.putInt(KEY_STREAK, newStreak)
-    editor.putString(KEY_LAST_DATE, today)
+    editor.putInt(KEY_STREAK, ProgressRules.nextStreak(prefs.getInt(KEY_STREAK, 0), lastDate, LocalDate.now()))
+    editor.putString(KEY_LAST_DATE, today())
   }
 
   private fun parseCrowns(raw: Set<String>): Map<String, Int> =

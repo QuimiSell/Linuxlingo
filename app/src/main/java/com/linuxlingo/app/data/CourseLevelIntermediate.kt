@@ -70,7 +70,7 @@ object CourseLevelIntermediate {
                             fillFlag("Filtra y muestra la salida paginada", "ls -la | ", listOf("less", "more"), "Paginador", "less permite leer la salida extensa."),
                             cmd("Cuenta el número de archivos en el directorio actual", listOf("ls -1 | wc -l", "ls | wc -l"), "ls + wc", "ls lista archivos y wc -l cuenta las líneas."),
                             cmd("Muestra las primeras 3 líneas del archivo 'datos' y ordénalas", listOf("head -3 datos | sort", "head -n 3 datos | sort"), "head + sort", "head extrae líneas, sort las ordena."),
-                            cmd("Filtra 'error' del log y luego cuenta sus apariciones", listOf("grep error app.log | wc -l"), "grep + wc", "grep extrae las líneas, wc -l las cuenta.")
+                            cmd("Filtra 'error' del archivo 'app.log' y luego cuenta sus apariciones:", listOf("grep error app.log | wc -l"), "grep + wc", "grep extrae las líneas, wc -l las cuenta.")
                         )
                     ),
                     Lesson(
@@ -404,8 +404,8 @@ mc(
                                 "Busca directorios (-type d) con el nombre exacto (-name config)."
                             ),
                             fillFlag(
-                                "Completa la bandera para buscar archivos que pertenecen al usuario 'deploy': find . -",
-                                "user deploy",
+                                "Completa la bandera para buscar archivos que pertenecen al usuario 'deploy':",
+                                "find . -",
                                 listOf("user"),
                                 "user",
                                 "La opción -user filtra los archivos según el propietario."
@@ -524,8 +524,8 @@ mc(
                                 "Combina -r (reversa) y -n (numérico)."
                             ),
                             fillFlag(
-                                "Completa la bandera para mostrar la cantidad de apariciones de cada línea con uniq: uniq -",
-                                "c",
+                                "Completa la bandera para mostrar la cantidad de apariciones de cada línea con uniq:",
+                                "uniq -",
                                 listOf("c"),
                                 "c de count",
                                 "uniq -c antepone el número de ocurrencias a cada línea."
@@ -652,8 +652,8 @@ mc(
                                 "Ctrl+G abre la documentación de ayuda integrada de nano."
                             ),
                             fillFlag(
-                                "Completa el comando para abrir nano sin habilitar el ajuste de líneas largas (wrap): nano -",
-                                "w",
+                                "Completa la bandera para abrir nano sin ajuste de líneas largas (wrap):",
+                                "nano -",
                                 listOf("w"),
                                 "w de wrap (sin wrap)",
                                 "nano -w (no-wrap) evita que las líneas largas se dividan visualmente."
@@ -771,8 +771,8 @@ mc(
                                 "El comando view abre vim en modo de lectura segura."
                             ),
                             fillFlag(
-                                "Completa el comando de vim para activar la numeración de líneas: :set ",
-                                "number",
+                                "Completa el comando de vim para activar la numeración de líneas:",
+                                ":set ",
                                 listOf("number", "nu"),
                                 "number o nu",
                                 ":set number o :set nu activa la visualización de números de línea."
@@ -898,8 +898,8 @@ mc(
                                 "-aG (append Group) añade el grupo manteniendo los actuales."
                             ),
                             fillFlag(
-                                "Completa el comando para eliminar un usuario y también borrar su directorio home: userdel -",
-                                "r juan",
+                                "Completa la bandera para eliminar un usuario junto con su directorio home:",
+                                "userdel -",
                                 listOf("r"),
                                 "r de recursive/remove home",
                                 "userdel -r elimina el usuario junto con su directorio personal y buzón de correo."
@@ -1017,8 +1017,8 @@ mc(
                                 "su (switch user) con guion cambia al entorno del superusuario root."
                             ),
                             fillFlag(
-                                "Completa el comando para ver tus propios privilegios de sudo asignados: sudo -",
-                                "l",
+                                "Completa la bandera para ver tus propios privilegios de sudo asignados:",
+                                "sudo -",
                                 listOf("l"),
                                 "l de list",
                                 "sudo -l lista los privilegios permitidos y prohibidos para el usuario actual."
@@ -1144,8 +1144,8 @@ mc(
                                 "Combina x (extraer), z (gzip) y f (archivo)."
                             ),
                             fillFlag(
-                                "Completa el comando para descomprimir un archivo .gz manteniendo el original con gzip: gzip -",
-                                "d -k archivo.gz",
+                                "Completa la bandera para descomprimir un archivo .gz conservando el original:",
+                                "gzip -d -",
                                 listOf("k"),
                                 "k de keep",
                                 "gzip -k (keep) evita que el archivo original sea eliminado durante la compresión/descompresión."
@@ -1263,8 +1263,8 @@ mc(
                                 "ls -i o stat muestran el número de inode del archivo."
                             ),
                             fillFlag(
-                                "Completa la opción del comando ln para crear un enlace simbólico: ln -",
-                                "s",
+                                "Completa la opción del comando ln para crear un enlace simbólico:",
+                                "ln -",
                                 listOf("s"),
                                 "s de symbolic",
                                 "La opción -s es obligatoria para crear soft links."
@@ -1396,8 +1396,8 @@ mc(
                                 "uniq filtra las líneas duplicadas consecutivas."
                             ),
                             fillFlag(
-                                "Completa el comando para crear una bola de alquitrán (tar) comprimida con gzip: tar -",
-                                "czf backup.tar.gz direct",
+                                "Completa las banderas para crear un archivo empaquetado (tar) comprimido con gzip:",
+                                "tar -",
                                 listOf("czf", "czvf"),
                                 "czf o czvf",
                                 "c (crear), z (gzip), f (archivo) son las opciones típicas para crear paquetes .tar.gz."

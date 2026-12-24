@@ -1,6 +1,7 @@
 package com.linuxlingo.app.ui.screens
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,192 +10,216 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.linuxlingo.app.data.InteractiveLessonEngine
 import com.linuxlingo.app.data.Lesson
 import com.linuxlingo.app.data.LessonType
+import com.linuxlingo.app.data.ProgressRules
 import com.linuxlingo.app.data.QuestionType
+import com.linuxlingo.app.ui.components.KeyButton
 import com.linuxlingo.app.ui.components.ResponsiveContainer
+import com.linuxlingo.app.ui.components.Tag
+import com.linuxlingo.app.ui.components.TerminalPane
+import com.linuxlingo.app.ui.components.Tux
+import com.linuxlingo.app.ui.components.TuxMood
 import com.linuxlingo.app.ui.theme.BlueXp
-import com.linuxlingo.app.ui.theme.GreenDark
-import com.linuxlingo.app.ui.theme.GreenPrimary
-import com.linuxlingo.app.ui.theme.GreenSurface
+import com.linuxlingo.app.ui.theme.JetBrainsMono
+import com.linuxlingo.app.ui.theme.LinuxAccent
 import com.linuxlingo.app.ui.theme.LinuxCard
-import com.linuxlingo.app.ui.theme.LinuxPurple
-import com.linuxlingo.app.ui.theme.OrangeStreak
+import com.linuxlingo.app.ui.theme.LinuxPurpleGlow
+import com.linuxlingo.app.ui.theme.LinuxPurpleLight
+import com.linuxlingo.app.ui.theme.TerminalPrompt
+import com.linuxlingo.app.ui.theme.TerminalText
+import com.linuxlingo.app.ui.theme.TextPrimary
 import com.linuxlingo.app.ui.theme.TextSecondary
 import com.linuxlingo.app.ui.util.WindowInfo
 
 @Composable
 fun LessonIntroScreen(
     lesson: Lesson,
+    expressLesson: Lesson? = null,
     currentCrowns: Int,
+    alreadyCompleted: Boolean = false,
     maxCrowns: Int,
     windowInfo: WindowInfo,
-    onStart: () -> Unit,
+    onStart: (expressMode: Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val commandCount = lesson.questions.count { it.type == QuestionType.TYPE_COMMAND }
     val isCheckpoint = lesson.type == LessonType.CHECKPOINT
+    val canUseExpress = !isCheckpoint &&
+        expressLesson != null &&
+        expressLesson.questions.size < lesson.questions.size
+
+    var useExpress by remember(lesson.id, canUseExpress) { mutableStateOf(canUseExpress) }
+    val activeLesson = if (useExpress && expressLesson != null) expressLesson else lesson
+
+    val theoryCount = activeLesson.questions.count { it.type == QuestionType.THEORY }
+    val assembleCount = activeLesson.questions.count { it.type == QuestionType.ASSEMBLE_COMMAND }
+    val otherCount = activeLesson.questions.size - theoryCount - assembleCount
+    val shownXp = ProgressRules.lessonXp(lesson.xpReward, firstTime = !alreadyCompleted)
+    val durationLabel = InteractiveLessonEngine.estimateDurationLabel(activeLesson.questions.size)
+    val keyCommands = remember(lesson.id) { InteractiveLessonEngine.extractKeyCommands(lesson, maxCount = 4) }
 
     ResponsiveContainer(windowInfo = windowInfo, modifier = modifier) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .systemBarsPadding()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                }
-                Text(
-                    text = if (isCheckpoint) "Examen" else "Lección",
-                    fontWeight = FontWeight.Medium,
-                    color = TextSecondary
-                )
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            IconButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = TextPrimary)
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = windowInfo.horizontalPadding, vertical = 16.dp)
+                    .padding(horizontal = windowInfo.horizontalPadding)
             ) {
-                Text(
-                    text = if (isCheckpoint) "🎓" else "📖",
-                    fontSize = 56.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = lesson.title,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = com.linuxlingo.app.ui.theme.TextPrimary
-                )
-                Text(
-                    text = lesson.description,
-                    fontSize = 16.sp,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = lesson.title,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = TextPrimary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = lesson.description,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Tux(width = 92.dp, mood = if (currentCrowns > 0) TuxMood.Happy else TuxMood.Neutral)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isCheckpoint) Tag("Examen", LinuxAccent, icon = Icons.Default.EmojiEvents)
+                    Tag(durationLabel.removePrefix("~"), TextSecondary, icon = Icons.Default.Schedule)
+                    Tag("$shownXp XP", BlueXp, icon = Icons.Default.Bolt)
+                    if (currentCrowns > 0) Tag("$currentCrowns/$maxCrowns", LinuxAccent, icon = Icons.Default.Star)
+                }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                if (canUseExpress && expressLesson != null) {
+                    Spacer(Modifier.height(28.dp))
+                    Text("¿Cuánto tiempo tienes?", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SessionModeCard(
+                            icon = Icons.Default.Bolt,
+                            title = "Express",
+                            subtitle = "${expressLesson.questions.size} pasos",
+                            selected = useExpress,
+                            onClick = { useExpress = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SessionModeCard(
+                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                            title = "Completa",
+                            subtitle = "${lesson.questions.size} pasos",
+                            selected = !useExpress,
+                            onClick = { useExpress = false },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = GreenSurface),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(modifier = Modifier.padding(20.dp)) {
-                        Text("Objetivos", fontWeight = FontWeight.Bold, color = com.linuxlingo.app.ui.theme.LinuxAccent)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        ObjectiveRow("📝", "${lesson.questions.size} preguntas")
-                        ObjectiveRow("⚡", "+${lesson.xpReward} XP al completar")
-                        if (commandCount > 0) {
-                            ObjectiveRow("⌨️", "$commandCount ejercicios de terminal")
-                        }
-                        if (currentCrowns > 0) {
-                            ObjectiveRow("👑", "Coronas actuales: ${"👑".repeat(currentCrowns)}")
+                if (keyCommands.isNotEmpty()) {
+                    Spacer(Modifier.height(28.dp))
+                    Text("Comandos que practicarás", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Spacer(Modifier.height(10.dp))
+                    TerminalPane {
+                        keyCommands.forEach { cmd ->
+                            Row(Modifier.padding(vertical = 4.dp)) {
+                                Text("$ ", style = MaterialTheme.typography.bodyMedium, fontFamily = JetBrainsMono, color = TerminalPrompt)
+                                Text(cmd, style = MaterialTheme.typography.bodyMedium, fontFamily = JetBrainsMono, color = TerminalText)
+                            }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = LinuxCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("Recompensas", fontWeight = FontWeight.Bold, color = com.linuxlingo.app.ui.theme.LinuxPurpleLight)
-                            Text("Gana coronas y XP", fontSize = 13.sp, color = TextSecondary)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("+${lesson.xpReward} XP", color = BlueXp, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                            Text("👑".repeat(maxCrowns.coerceAtMost(3)), fontSize = 18.sp)
-                        }
-                    }
+                Spacer(Modifier.height(28.dp))
+                Text("En esta sesión", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Spacer(Modifier.height(6.dp))
+                if (theoryCount > 0) {
+                    ObjectiveRow(Icons.Default.Lightbulb, if (theoryCount == 1) "1 concepto explicado con ejemplos" else "$theoryCount conceptos explicados con ejemplos")
                 }
-
-                if (commandCount > 0) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Terminal, null, tint = OrangeStreak, modifier = Modifier.size(24.dp))
-                            Text(
-                                "Incluye práctica en terminal simulada",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(start = 12.dp)
-                            )
-                        }
-                    }
+                if (assembleCount > 0) {
+                    ObjectiveRow(Icons.Default.Extension, if (assembleCount == 1) "1 comando para armar por piezas" else "$assembleCount comandos para armar por piezas")
                 }
+                if (otherCount > 0) {
+                    ObjectiveRow(Icons.Default.Checklist, if (otherCount == 1) "1 pregunta de comprobación" else "$otherCount preguntas de comprobación")
+                }
+                Spacer(Modifier.height(20.dp))
             }
 
-            Button(
-                onClick = onStart,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = windowInfo.horizontalPadding, vertical = 20.dp)
-                    .height(58.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LinuxPurple),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Text("EMPEZAR", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
+            KeyButton(
+                text = if (isCheckpoint) "Empezar examen" else "Empezar",
+                onClick = { onStart(useExpress) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = windowInfo.horizontalPadding, vertical = 14.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun ObjectiveRow(emoji: String, text: String) {
-    Row(
-        modifier = Modifier.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun SessionModeCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) LinuxPurpleGlow else LinuxCard,
+        border = if (selected) BorderStroke(2.dp, LinuxPurpleLight) else null
     ) {
-        Text(emoji, fontSize = 18.sp)
-        Text(text, modifier = Modifier.padding(start = 12.dp), fontSize = 15.sp)
+        Column(Modifier.padding(16.dp)) {
+            Icon(icon, null, tint = if (selected) LinuxPurpleLight else TextSecondary)
+            Spacer(Modifier.height(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun ObjectiveRow(icon: ImageVector, text: String) {
+    Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = LinuxPurpleLight, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     }
 }

@@ -93,6 +93,41 @@ class VirtualLinuxEngineTest {
     }
 
     @Test
+    fun testExtendedLinuxCommands() {
+        // cp
+        engine.execute("echo 'original' > doc1.txt")
+        assertEquals("", engine.execute("cp doc1.txt doc2.txt"))
+        assertEquals("original", engine.execute("cat doc2.txt").trim())
+
+        // mv
+        assertEquals("", engine.execute("mv doc2.txt doc3.txt"))
+        assertTrue(engine.execute("cat doc2.txt").contains("No existe"))
+        assertEquals("original", engine.execute("cat doc3.txt").trim())
+
+        // find
+        val findTxt = engine.execute("find . -name \"*.txt\"")
+        assertTrue(findTxt.contains("doc1.txt"))
+        assertTrue(findTxt.contains("doc3.txt"))
+
+        // which & type
+        assertTrue(engine.execute("which ls").contains("/usr/bin/ls"))
+        assertTrue(engine.execute("type cd").contains("shell builtin"))
+
+        // systemctl
+        val statusNginx = engine.execute("systemctl status nginx")
+        assertTrue(statusNginx.contains("Active: active (running)"))
+
+        // docker
+        val dockerPs = engine.execute("docker ps")
+        assertTrue(dockerPs.contains("CONTAINER ID"))
+        assertTrue(dockerPs.contains("nginx"))
+
+        // uptime & ip
+        assertTrue(engine.execute("uptime").contains("load average"))
+        assertTrue(engine.execute("ip a").contains("127.0.0.1"))
+    }
+
+    @Test
     fun testManAndTldr() {
         val manGrep = engine.execute("man grep")
         assertTrue(manGrep.contains("NOMBRE"))

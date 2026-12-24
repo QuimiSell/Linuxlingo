@@ -479,8 +479,8 @@ mc(
                                 "is-enabled devuelve 'enabled' o 'disabled'."
                             ),
                             fillFlag(
-                                "Completa el comando para forzar la recarga de los demonios de systemd: systemctl ",
-                                "daemon-reload",
+                                "Completa el comando para forzar la recarga de los demonios de systemd:",
+                                "systemctl ",
                                 listOf("daemon-reload"),
                                 "daemon-reload",
                                 "daemon-reload es indispensable si creas o editas archivos .service."
@@ -599,8 +599,8 @@ mc(
                                 "-n (lines) limita las líneas mostradas de la misma forma que tail -n."
                             ),
                             fillFlag(
-                                "Completa el comando para ver logs de prioridad crítica (crit): journalctl -p ",
-                                "crit",
+                                "Completa el nivel para ver logs de prioridad crítica (crit):",
+                                "journalctl -p ",
                                 listOf("crit", "2"),
                                 "crit o 2",
                                 "-p crit o -p 2 filtra logs de nivel crítico (Critical)."
@@ -718,8 +718,8 @@ mc(
                                 "daemon-reload fuerza a systemd a escanear de nuevo los directorios de configuración."
                             ),
                             fillFlag(
-                                "Completa el nombre de la sección donde se configura el tipo de servicio (Type=simple): [",
-                                "Service]",
+                                "Completa el nombre de la sección donde se configura el tipo de servicio (Type=simple):",
+                                "[",
                                 listOf("Service"),
                                 "Service",
                                 "La sección [Service] contiene la configuración de ejecución del proceso."
@@ -845,8 +845,8 @@ mc(
                                 "La opción -S lista las reglas de forma que pueden copiarse y pegarse como comandos."
                             ),
                             fillFlag(
-                                "Completa el comando de ufw para eliminar la regla que permitía el puerto 80: ufw ",
-                                "delete allow 80",
+                                "Completa el comando de ufw para eliminar la regla que permitía el puerto 80:",
+                                "ufw ",
                                 listOf("delete allow 80"),
                                 "delete allow 80",
                                 "Se antepone 'delete' a la regla exacta que se desea eliminar."
@@ -970,8 +970,8 @@ mc(
                                 "Utiliza unbanip indicando la cárcel y la dirección IP."
                             ),
                             fillFlag(
-                                "Completa la directiva en jail.local para activar una cárcel específica: enabled = ",
-                                "true",
+                                "Completa el valor en jail.local para activar una cárcel específica:",
+                                "enabled = ",
                                 listOf("true"),
                                 "true",
                                 "enabled = true activa la cárcel para que monitoree los logs correspondientes."
@@ -1089,8 +1089,8 @@ mc(
                                 "Usa -t con chmod para desactivar el Sticky Bit."
                             ),
                             fillFlag(
-                                "Completa el comando para añadir SGID al directorio 'ventas': chmod g+",
-                                "s ventas",
+                                "Completa la letra para añadir permiso SGID al directorio 'ventas':",
+                                "chmod g+",
                                 listOf("s"),
                                 "s",
                                 "g+s activa el Set Group ID sobre el grupo del archivo/directorio."
@@ -1152,7 +1152,7 @@ mc(
                                 "-p host:contenedor mapea puertos entre host y contenedor."
                             ),
                             cmd(
-                                "Escribe el comando para ejecutar nginx en segundo plano mapeando puerto 8080:",
+                                "Escribe el comando para ejecutar nginx en segundo plano mapeando puerto 8080 del host al 80 del contenedor:",
                                 listOf(
                                     "docker run -d -p 8080:80 nginx",
                                     "docker run -dp 8080:80 nginx"
@@ -1219,8 +1219,8 @@ mc(
                                 "Usa --rm para autolimpieza y agrega la imagen y el comando."
                             ),
                             fillFlag(
-                                "Completa la opción para asignar el nombre 'mi_web' al contenedor: docker run --",
-                                "name mi_web nginx",
+                                "Completa la opción para asignar un nombre personalizado al contenedor:",
+                                "docker run --",
                                 listOf("name"),
                                 "name",
                                 "--name asigna un nombre amigable al contenedor en lugar de uno aleatorio."
@@ -1338,8 +1338,8 @@ mc(
                                 "-f (follow) sigue mostrando nuevos logs en vivo."
                             ),
                             fillFlag(
-                                "Completa el comando para eliminar por la fuerza un contenedor activo llamado 'web': docker rm -",
-                                "f web",
+                                "Completa la bandera para eliminar por la fuerza un contenedor activo:",
+                                "docker rm -",
                                 listOf("f"),
                                 "f de force",
                                 "La opción -f fuerza la detención y borrado de contenedores en ejecución."
@@ -1457,8 +1457,8 @@ mc(
                                 "--build fuerza la reconstrucción de las imágenes declaradas con directiva 'build'."
                             ),
                             fillFlag(
-                                "Completa el comando para reiniciar los servicios definidos en compose: docker compose ",
-                                "restart",
+                                "Completa el subcomando para reiniciar los servicios definidos en compose:",
+                                "docker compose ",
                                 listOf("restart"),
                                 "restart",
                                 "restart detiene y vuelve a iniciar los contenedores de la stack."
@@ -1584,8 +1584,8 @@ mc(
                                 "Muestra PID y comandos asociados al puerto 8080."
                             ),
                             fillFlag(
-                                "Completa la opción del comando ss para mostrar los procesos dueños de cada socket: ss -tln",
-                                "p",
+                                "Completa la opción del comando ss para mostrar los procesos dueños de cada socket:",
+                                "ss -tln",
                                 listOf("p"),
                                 "p de process",
                                 "La opción -p requiere privilegios de sudo para mostrar PIDs de otros usuarios."
@@ -1703,8 +1703,8 @@ mc(
                                 "La opción -c (count) evita que ping corra de forma indefinida en sistemas UNIX."
                             ),
                             fillFlag(
-                                "Completa el nombre del archivo de mapeo estático de hosts local: /etc/",
-                                "hosts",
+                                "Completa el nombre del archivo de mapeo estático de hosts local:",
+                                "/etc/",
                                 listOf("hosts"),
                                 "hosts",
                                 "/etc/hosts permite asociar nombres a IPs sin consultar servidores DNS."
@@ -1830,8 +1830,8 @@ mc(
                                 "0 minutos, 0 horas, domingos = 0 (o 7)."
                             ),
                             fillFlag(
-                                "Completa el comando para editar el crontab del usuario 'operador': sudo crontab -u operador -",
-                                "e",
+                                "Completa la bandera para editar el crontab del usuario 'operador':",
+                                "sudo crontab -u operador -",
                                 listOf("e"),
                                 "e de edit",
                                 "Usa -u para especificar el usuario y -e para abrir el editor."
@@ -1885,7 +1885,7 @@ mc(
                                 "journald centraliza logs del sistema. rsyslog puede reenviar a servidores remotos."
                             ),
                             cmd(
-                                "Escribe el comando para forzar la rotación de logs con logrotate:",
+                                "Escribe el comando para forzar la rotación de logs usando '/etc/logrotate.conf' con logrotate:",
                                 listOf("sudo logrotate -f /etc/logrotate.conf", "logrotate -f /etc/logrotate.conf"),
                                 "logrotate -f + configuración",
                                 "logrotate -f fuerza la rotación según la configuración."
@@ -1952,8 +1952,8 @@ mc(
                                 "/var/log/syslog registra la gran mayoría de eventos generales del sistema."
                             ),
                             fillFlag(
-                                "Completa el comando para ver el archivo de estado donde logrotate guarda cuándo rotó cada log por última vez: cat /var/lib/logrotate/",
-                                "status",
+                                "Completa el nombre del archivo donde logrotate guarda su estado de rotación:",
+                                "cat /var/lib/logrotate/",
                                 listOf("status"),
                                 "status",
                                 "/var/lib/logrotate/status guarda los timestamps de la última rotación de cada log."
@@ -2037,7 +2037,7 @@ mc(
                                 "El sticky bit en directorios compartidos evita que usuarios borren archivos ajenos."
                             ),
                             cmd(
-                                "Programa un backup diario a las 3:00 AM con crontab (solo la línea cron):",
+                                "Programa '/ruta/backup.sh' todos los días a las 3:00 AM en crontab (solo la línea cron):",
                                 listOf("0 3 * * * /ruta/backup.sh", "0 3 * * * /usr/local/bin/backup.sh"),
                                 "minuto hora * * * comando",
                                 "0 3 * * * ejecuta el script todos los días a las 03:00."
@@ -2099,8 +2099,8 @@ mc(
                                 "-f (follow) sigue mostrando los nuevos registros conforme ocurren."
                             ),
                             fillFlag(
-                                "Completa el comando para desactivar el puerto 80 del firewall ufw: ufw ",
-                                "deny 80",
+                                "Completa el comando para denegar el puerto 80 en el firewall ufw:",
+                                "ufw ",
                                 listOf("deny 80"),
                                 "deny 80",
                                 "deny configura el cortafuegos ufw para bloquear el tráfico en ese puerto."

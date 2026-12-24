@@ -115,8 +115,8 @@ object CourseLevelExpert {
                                 "Estas directivas son pilares del hardening de SSH."
                             ),
                             fillFlag(
-                                "Completa el comando para generar una clave Ed25519 (recomendada por seguridad): ssh-keygen ___ ed25519",
-                                "-t",
+                                "Completa la bandera para elegir el tipo Ed25519 al generar una clave (ssh-keygen ___ ed25519):",
+                                "ssh-keygen ",
                                 listOf("-t"),
                                 "Usa -t para especificar el tipo",
                                 "Ed25519 es más seguro y rápido que RSA."
@@ -208,8 +208,8 @@ object CourseLevelExpert {
                                 "audit2allow lee logs de auditd y crea módulos de políticas para permitir acciones bloqueadas."
                             ),
                             fillFlag(
-                                "Completa el comando para ver denegaciones de SELinux en los logs usando ausearch: ausearch -m ___",
-                                "AVC",
+                                "Completa el tipo de evento para ver denegaciones de SELinux en los logs:",
+                                "ausearch -m ",
                                 listOf("AVC"),
                                 "Las denegaciones se marcan como Access Vector Cache",
                                 "Los mensajes AVC indican bloqueos de SELinux."
@@ -351,8 +351,8 @@ object CourseLevelExpert {
                                 "-A es un escaneo exhaustivo ('agresivo') muy útil para auditorías rápidas."
                             ),
                             fillFlag(
-                                "Completa el comando para escanear un puerto específico (ej. 80) con nmap: nmap ___ 80 localhost",
-                                "-p",
+                                "Completa la bandera de nmap para escanear un puerto específico (nmap ___ 80 localhost):",
+                                "nmap ",
                                 listOf("-p"),
                                 "-p indica el o los puertos a escanear",
                                 "Puedes usar -p 80,443 o rangos como -p 1-1024."
@@ -512,8 +512,8 @@ object CourseLevelExpert {
                                 "Te indica si el apiserver, kubelet y otros componentes locales están corriendo."
                             ),
                             fillFlag(
-                                "Completa el comando para ver información detallada del clúster: kubectl ___ -info",
-                                "cluster",
+                                "Completa la palabra para ver información detallada del clúster (kubectl ___-info):",
+                                "kubectl ",
                                 listOf("cluster"),
                                 "kubectl cluster-info muestra direcciones del master y servicios clave",
                                 "Es útil para verificar rápidamente la conexión al clúster."
@@ -630,8 +630,8 @@ object CourseLevelExpert {
                                 "Elegir el controlador adecuado es fundamental para el diseño en K8s."
                             ),
                             fillFlag(
-                                "Completa el comando para generar el YAML base de un pod nginx sin crearlo: kubectl run nginx --image=nginx --dry-run=___ -o yaml",
-                                "client",
+                                "Completa el valor de --dry-run para generar el YAML base sin crear el pod:",
+                                "--dry-run=",
                                 listOf("client"),
                                 "--dry-run=client no contacta al servidor, solo genera la salida",
                                 "Es una técnica excelente para generar plantillas YAML rápidamente."
@@ -723,8 +723,8 @@ object CourseLevelExpert {
                                 "La flag -A (o --all-namespaces) lista recursos globalmente."
                             ),
                             fillFlag(
-                                "Completa el comando para cambiar al namespace 'dev' por defecto en tu contexto: kubectl config set-context --current --___=dev",
-                                "namespace",
+                                "Completa la bandera para cambiar al namespace 'dev' en tu contexto actual:",
+                                "--",
                                 listOf("namespace"),
                                 "--namespace ajusta el ns por defecto",
                                 "Te ahorra escribir -n dev en cada comando kubectl."
@@ -828,9 +828,9 @@ object CourseLevelExpert {
                                 "Muestra un árbol de cómo se relacionan los grupos y los hosts."
                             ),
                             fillFlag(
-                                "Completa el comando ad-hoc para usar elevación de privilegios (sudo): ansible all -m ping -___",
-                                "b",
-                                listOf("-b", "--become"),
+                                "Completa la bandera de Ansible para elevar privilegios (become):",
+                                "ansible all -m ping ",
+                                listOf("-b", "--become", "b"),
                                 "-b o --become indica a Ansible que cambie de usuario (usualmente a root)",
                                 "Esencial para comandos que requieren permisos de administrador."
                             ),
@@ -944,8 +944,8 @@ object CourseLevelExpert {
                                 "Puedes poner 'become: yes' a nivel de play o a nivel de tarea."
                             ),
                             fillFlag(
-                                "Completa el comando para hacer un 'dry-run' (simulación) de un playbook: ansible-playbook site.yml --___",
-                                "check",
+                                "Completa la bandera larga para simular (dry-run) un playbook de Ansible:",
+                                "ansible-playbook site.yml --",
                                 listOf("check", "C"),
                                 "--check o -C simula los cambios sin aplicarlos",
                                 "Muy útil para previsualizar qué modificará Ansible en los servidores."
@@ -967,7 +967,7 @@ object CourseLevelExpert {
                                 "Ejemplo: when: ansible_os_family == 'Debian' asegura que un apt solo corra en distros compatibles."
                             ),
                             cmd(
-                                "Escribe el comando para comprobar la sintaxis YAML de un playbook sin ejecutarlo:",
+                                "Escribe el comando para comprobar la sintaxis YAML del playbook 'site.yml' sin ejecutarlo:",
                                 listOf("ansible-playbook --syntax-check site.yml", "ansible-playbook site.yml --syntax-check"),
                                 "ansible-playbook --syntax-check playbook.yml",
                                 "Verifica la indentación y estructura correcta de tu playbook."
@@ -1118,8 +1118,8 @@ object CourseLevelExpert {
                                 "Saber qué módulo usar es la base del éxito con Ansible."
                             ),
                             fillFlag(
-                                "Completa para descargar un archivo de internet al host remoto: ___: url=http://... dest=/tmp/file",
-                                "get_url",
+                                "Completa el módulo de Ansible para descargar un archivo desde internet al host remoto:",
+                                "módulo: ",
                                 listOf("get_url"),
                                 "El módulo get_url funciona como curl o wget",
                                 "Es ideal para descargar binarios o scripts."
@@ -1241,8 +1241,8 @@ object CourseLevelExpert {
                                 "Es más seguro que 'yes' pero permite a los administradores entrar con sus claves."
                             ),
                             fillFlag(
-                                "Completa el comando para escanear versiones de servicios con nmap: nmap -s_ 192.168.1.1",
-                                "V",
+                                "Completa la letra de bandera en nmap para detectar versiones de servicios:",
+                                "nmap -s",
                                 listOf("V"),
                                 "-sV es el escaneo de versiones",
                                 "Viene de 'Version'."

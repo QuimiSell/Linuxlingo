@@ -168,8 +168,45 @@ object QuestionBuilders {
         id = genId("flag"),
         text = text,
         type = QuestionType.FILL_FLAG,
-        fillFlagPrefix = prefix,
+        fillFlagPrefix = if (prefix.isBlank()) "$ " else prefix,
         acceptedCommands = answers,
+        hint = hint,
+        explanation = explanation
+    )
+
+    fun theory(
+        title: String,
+        concept: String,
+        codeSnippet: String = "",
+        outputSnippet: String = "",
+        proTip: String = "",
+        simulationContext: String = ""
+    ) = Question(
+        id = genId("theory"),
+        text = title,
+        type = QuestionType.THEORY,
+        theoryTitle = title,
+        theoryConcept = concept,
+        theoryCode = codeSnippet,
+        theoryOutput = outputSnippet,
+        theoryTip = proTip,
+        simulationContext = simulationContext,
+        explanation = concept
+    )
+
+    fun assemble(
+        text: String,
+        correctTokens: List<String>,
+        distractors: List<String> = emptyList(),
+        hint: String = "",
+        explanation: String = ""
+    ) = Question(
+        id = genId("assemble"),
+        text = text,
+        type = QuestionType.ASSEMBLE_COMMAND,
+        acceptedCommands = listOf(correctTokens.joinToString(" ")),
+        assembleTokens = correctTokens,
+        distractorTokens = distractors,
         hint = hint,
         explanation = explanation
     )

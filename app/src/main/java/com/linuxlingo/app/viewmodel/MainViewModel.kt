@@ -8,18 +8,22 @@ import com.linuxlingo.app.data.CommandValidator
 import com.linuxlingo.app.data.CourseData
 import com.linuxlingo.app.data.Lesson
 import com.linuxlingo.app.data.LessonType
+import com.linuxlingo.app.data.InteractiveLessonEngine
 import com.linuxlingo.app.data.ProgressRepository
+import com.linuxlingo.app.data.ProgressRules
 import com.linuxlingo.app.data.Question
 import com.linuxlingo.app.data.QuestionType
 import com.linuxlingo.app.data.ReviewRepository
 import com.linuxlingo.app.data.TerminalSimulator
+import com.linuxlingo.app.data.IProgressRepository
+import com.linuxlingo.app.data.IReviewRepository
+import com.linuxlingo.app.data.IAnswerEvaluator
+import com.linuxlingo.app.data.CompositeAnswerEvaluator
 import com.linuxlingo.app.data.UserProgress
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class QuizState {
@@ -42,24 +46,36 @@ data class QuizUiState(
     val currentQuestionIndex: Int = 0,
     val selectedOptionIndex: Int? = null,
     val commandInput: String = "",
+    val assembledTokens: List<String> = emptyList(),
+    val availableTokens: List<String> = emptyList(),
     val quizState: QuizState = QuizState.QUESTION,
     val correctCount: Int = 0,
+    /** Ejercicios fallados al menos una vez, aunque luego se corrigieran. */
+    val missedQuestions: Set<Int> = emptySet(),
     val commandCorrectCount: Int = 0,
     val earnedXp: Int = 0,
     val newAchievements: List<String> = emptyList(),
     val terminalOutput: String = "",
     val crownsBefore: Int = 0,
     val crownsAfter: Int = 0,
-    val nextLessonId: String? = null
+    val nextLessonId: String? = null,
+    val currentCombo: Int = 0,
+    val maxCombo: Int = 0,
+    val isExpressSession: Boolean = false
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel @JvmOverloads constructor(
+    application: Application,
+    private val repository: IProgressRepository = ProgressRepository(application),
+    private val reviewRepository: IReviewRepository = ReviewRepository(application),
+    private val answerEvaluator: IAnswerEvaluator = CompositeAnswerEvaluator()
+) : AndroidViewModel(application) {
 
-    private val repository = ProgressRepository(application)
-    private val reviewRepository = ReviewRepository(application)
-
+    // Directo del repositorio: con stateIn el primer frame era un progreso vacío y parpadeaba el onboarding
     val progress: StateFlow<UserProgress> = repository.progress
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserProgress())
+
+    /** La consola virtual vive aquí para no perder archivos ni historial al cambiar de pestaña. */
+    val terminalSession = TerminalSession()
 
     private val _heartCountdownMs = MutableStateFlow(0L)
     val heartCountdownMs: StateFlow<Long> = _heartCountdownMs.asStateFlow()
@@ -67,9 +83,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _quizState = MutableStateFlow(QuizUiState())
     val quizState: StateFlow<QuizUiState> = _quizState.asStateFlow()
 
+    private val _reviewDueCount = MutableStateFlow(0)
+    val reviewDueCount: StateFlow<Int> = _reviewDueCount.asStateFlow()
+
+    private val _lastActiveLessonId = MutableStateFlow<String?>(null)
+    val lastActiveLessonId: StateFlow<String?> = _lastActiveLessonId.asStateFlow()
+
     private var pendingLessonId: String? = null
+    private var isFinishing = false
 
     init {
+        refreshReviewDueCount()
         viewModelScope.launch {
             repository.syncHeartRegeneration()
         }
@@ -85,11 +109,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 val userProgress = progress.value
                 if (userProgress.hearts < ProgressRepository.MAX_HEARTS) {
-                    repository.syncHeartRegeneration()
+                    val nextRegen = userProgress.nextHeartRegenMs
+                    val now = System.currentTimeMillis()
+                    // Optimización: Solo consultar almacenamiento seguro cifrado cuando efectivamente expiró el temporizador
+                    if (nextRegen > 0L && now >= nextRegen) {
+                        repository.syncHeartRegeneration()
+                    }
                     updateHeartCountdown(progress.value)
                     delay(1000)
                 } else {
-                    _heartCountdownMs.value = 0L
+                    if (_heartCountdownMs.value != 0L) {
+                        _heartCountdownMs.value = 0L
+                    }
                     delay(30_000)
                 }
             }
@@ -102,24 +133,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun prepareLesson(lessonId: String) {
         pendingLessonId = lessonId
+        _lastActiveLessonId.value = lessonId
     }
 
-    fun startLesson(lessonId: String) {
-        val lesson = CourseData.getLessonById(lessonId) ?: return
+    fun startLesson(lessonId: String, expressMode: Boolean = false) {
+        _lastActiveLessonId.value = lessonId
+        val rawLesson = CourseData.getLessonById(lessonId) ?: return
+        val lesson = if (expressMode) {
+            InteractiveLessonEngine.buildExpressSession(rawLesson)
+        } else {
+            InteractiveLessonEngine.enhanceLesson(rawLesson)
+        }
         val crownsBefore = progress.value.lessonCrowns[lessonId] ?: 0
+
         _quizState.value = QuizUiState(
             lesson = lesson,
             mode = QuizMode.LESSON,
-            crownsBefore = crownsBefore
+            crownsBefore = crownsBefore,
+            availableTokens = tokenBank(lesson.questions.firstOrNull()),
+            isExpressSession = expressMode
         )
         pendingLessonId = null
     }
 
     fun getPendingLesson(): Lesson? =
-        pendingLessonId?.let { CourseData.getLessonById(it) }
+        pendingLessonId?.let { id ->
+            CourseData.getLessonById(id)?.let { InteractiveLessonEngine.enhanceLesson(it) }
+        }
+
+    fun getPendingExpressLesson(): Lesson? =
+        pendingLessonId?.let { id ->
+            CourseData.getLessonById(id)?.let { InteractiveLessonEngine.buildExpressSession(it) }
+        }
 
     fun clearPendingLesson() {
         pendingLessonId = null
+    }
+
+    private fun tokenBank(question: Question?): List<String> =
+        if (question?.type == QuestionType.ASSEMBLE_COMMAND) {
+            (question.assembleTokens + question.distractorTokens).shuffled()
+        } else emptyList()
+
+    fun addAssembledToken(token: String) {
+        val state = _quizState.value
+        if (state.quizState != QuizState.QUESTION) return
+        val available = state.availableTokens.toMutableList()
+        val idx = available.indexOf(token)
+        if (idx != -1) {
+            available.removeAt(idx)
+            _quizState.value = state.copy(
+                assembledTokens = state.assembledTokens + token,
+                availableTokens = available
+            )
+        }
+    }
+
+    fun removeAssembledToken(index: Int) {
+        val state = _quizState.value
+        if (state.quizState != QuizState.QUESTION) return
+        if (index in state.assembledTokens.indices) {
+            val token = state.assembledTokens[index]
+            val assembled = state.assembledTokens.toMutableList()
+            assembled.removeAt(index)
+            _quizState.value = state.copy(
+                assembledTokens = assembled,
+                availableTokens = state.availableTokens + token
+            )
+        }
+    }
+
+    fun resetAssembledTokens() {
+        val state = _quizState.value
+        if (state.quizState != QuizState.QUESTION) return
+        val q = currentQuestion() ?: return
+        if (q.type == QuestionType.ASSEMBLE_COMMAND) {
+            _quizState.value = state.copy(
+                assembledTokens = emptyList(),
+                availableTokens = tokenBank(q)
+            )
+        }
     }
 
     fun startPractice() {
@@ -141,7 +234,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             xpReward = 15,
             questions = allQuestions.map { it.second }
         )
-        _quizState.value = QuizUiState(lesson = practiceLesson, mode = QuizMode.PRACTICE)
+        _quizState.value = QuizUiState(
+            lesson = practiceLesson,
+            mode = QuizMode.PRACTICE,
+            availableTokens = tokenBank(practiceLesson.questions.first())
+        )
     }
 
     fun startReview() {
@@ -159,12 +256,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             xpReward = 15,
             questions = questions
         )
-        _quizState.value = QuizUiState(lesson = reviewLesson, mode = QuizMode.REVIEW)
+        _quizState.value = QuizUiState(
+            lesson = reviewLesson,
+            mode = QuizMode.REVIEW,
+            availableTokens = tokenBank(reviewLesson.questions.first())
+        )
     }
 
-    fun getReviewDueCount(): Int {
-        val allQuestionIds = CourseData.getAllLessons().flatMap { it.questions }.map { it.id }
-        return reviewRepository.getDueCount(allQuestionIds)
+    fun getReviewDueCount(): Int = _reviewDueCount.value
+
+    fun refreshReviewDueCount() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val allQuestionIds = CourseData.getAllLessons().flatMap { it.questions }.map { it.id }
+            _reviewDueCount.value = reviewRepository.getDueCount(allQuestionIds)
+        }
     }
 
     fun completeOnboarding(placementScore: Int) {
@@ -187,88 +292,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitAnswer() {
         val state = _quizState.value
+        if (state.quizState != QuizState.QUESTION) return
         val lesson = state.lesson ?: return
         val question = lesson.questions.getOrNull(state.currentQuestionIndex) ?: return
 
-        when (question.type) {
-            QuestionType.MULTIPLE_CHOICE,
-            QuestionType.PREDICT_OUTPUT,
-            QuestionType.MATCH_COMMAND -> submitMultipleChoice(state, question)
-            QuestionType.TYPE_COMMAND -> submitCommand(state, question)
-            QuestionType.FILL_FLAG -> submitFillFlag(state, question)
+        if (question.type == QuestionType.THEORY) {
+            nextQuestion()
+            return
         }
-    }
 
-    private fun submitMultipleChoice(state: QuizUiState, question: Question) {
-        val selected = state.selectedOptionIndex ?: return
-        if (question.options[selected].isCorrect) {
-            onCorrectAnswer(state, question)
-        } else {
-            handleWrongAnswer(state, question)
-        }
-    }
+        val result = answerEvaluator.evaluate(
+            question = question,
+            selectedOptionIndex = state.selectedOptionIndex,
+            commandInput = state.commandInput,
+            assembledTokens = state.assembledTokens
+        )
 
-    private fun submitCommand(state: QuizUiState, question: Question) {
-        if (state.commandInput.isBlank()) return
-        val rawOutput = if (question.simulationContext.isNotBlank()) {
-            TerminalSimulator.runCommand(state.commandInput, question.simulationContext)
+        if (result.isCorrect) {
+            onCorrectAnswer(state, question, result.terminalOutput)
         } else {
-            TerminalSimulator.runCommand(state.commandInput)
-        }
-        val isCorrect = CommandValidator.isCorrect(state.commandInput, question.acceptedCommands)
-        val finalOutput = when {
-            rawOutput.isNotBlank() && !rawOutput.startsWith("bash: ") -> rawOutput
-            isCorrect -> if (rawOutput.isNotBlank()) rawOutput else "✓ Comando válido (código de salida: 0)"
-            else -> if (rawOutput.isNotBlank()) rawOutput else "✗ Error: sintaxis o comando incorrecto"
-        }
-        if (isCorrect) {
-            onCorrectAnswer(state, question, finalOutput)
-        } else {
-            handleWrongAnswer(state, question, finalOutput)
-        }
-    }
-
-    private fun submitFillFlag(state: QuizUiState, question: Question) {
-        if (state.commandInput.isBlank()) return
-        val isCorrect = CommandValidator.isFlagCorrect(state.commandInput, question.acceptedCommands)
-        val fullCommand = "${question.fillFlagPrefix}${state.commandInput}"
-        val rawOutput = TerminalSimulator.runCommand(fullCommand)
-        val finalOutput = when {
-            isCorrect -> if (rawOutput.isNotBlank() && !rawOutput.startsWith("bash: ")) rawOutput else "✓ Bandera aplicada correctamente"
-            else -> "✗ Bandera incorrecta para este comando"
-        }
-        if (isCorrect) {
-            onCorrectAnswer(state, question, finalOutput)
-        } else {
-            handleWrongAnswer(state, question, finalOutput)
+            handleWrongAnswer(state, question, result.terminalOutput)
         }
     }
 
     private fun onCorrectAnswer(state: QuizUiState, question: Question, terminalOutput: String = "") {
         if (question.id.isNotBlank()) {
             reviewRepository.recordCorrect(question.id)
+            refreshReviewDueCount()
         }
-        val isCommand = question.type == QuestionType.TYPE_COMMAND
+        val isCommand = question.type == QuestionType.TYPE_COMMAND || question.type == QuestionType.ASSEMBLE_COMMAND
+        val newCombo = state.currentCombo + 1
         _quizState.value = state.copy(
             quizState = QuizState.CORRECT,
             correctCount = state.correctCount + 1,
             commandCorrectCount = if (isCommand) state.commandCorrectCount + 1 else state.commandCorrectCount,
-            terminalOutput = terminalOutput
+            terminalOutput = terminalOutput,
+            currentCombo = newCombo,
+            maxCombo = maxOf(state.maxCombo, newCombo)
         )
     }
 
     private fun handleWrongAnswer(state: QuizUiState, question: Question, terminalOutput: String = "") {
         if (question.id.isNotBlank()) {
             reviewRepository.recordWrong(question.id)
+            refreshReviewDueCount()
         }
+        // El estado cambia antes de guardar: un doble toque no puede restar dos vidas
+        _quizState.value = state.copy(
+            quizState = QuizState.INCORRECT,
+            missedQuestions = state.missedQuestions + state.currentQuestionIndex,
+            terminalOutput = terminalOutput,
+            currentCombo = 0
+        )
         viewModelScope.launch {
             val heartsLeft = repository.loseHeart()
-            if (heartsLeft <= 0) {
-                _quizState.value = state.copy(quizState = QuizState.NO_HEARTS, terminalOutput = terminalOutput)
-            } else {
-                _quizState.value = state.copy(quizState = QuizState.INCORRECT, terminalOutput = terminalOutput)
+            if (heartsLeft <= 0 && !progress.value.isOwnerTokenActive && _quizState.value.lesson === state.lesson) {
+                _quizState.value = _quizState.value.copy(quizState = QuizState.NO_HEARTS)
             }
         }
+    }
+
+    fun retryCurrentQuestion() {
+        val state = _quizState.value
+        val q = currentQuestion() ?: return
+        _quizState.value = state.copy(
+            selectedOptionIndex = null,
+            commandInput = "",
+            assembledTokens = emptyList(),
+            availableTokens = tokenBank(q),
+            quizState = QuizState.QUESTION,
+            terminalOutput = ""
+        )
     }
 
     fun nextQuestion() {
@@ -283,6 +377,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currentQuestionIndex = nextIndex,
                 selectedOptionIndex = null,
                 commandInput = "",
+                assembledTokens = emptyList(),
+                availableTokens = tokenBank(lesson.questions.getOrNull(nextIndex)),
                 quizState = QuizState.QUESTION,
                 terminalOutput = ""
             )
@@ -290,25 +386,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun finishQuiz(state: QuizUiState, lesson: Lesson) {
-        val total = lesson.questions.size
-        val perfect = state.correctCount == total
-        val earnedXp = when (state.mode) {
+        if (isFinishing) return
+        isFinishing = true
+        val testableQuestions = lesson.questions.filter { it.type != QuestionType.THEORY }
+        val total = testableQuestions.size.coerceAtLeast(1)
+        val perfect = state.correctCount >= total && state.missedQuestions.isEmpty()
+        val baseXp = when (state.mode) {
             QuizMode.PRACTICE -> (15 * state.correctCount / total).coerceAtLeast(5)
             QuizMode.REVIEW -> (15 * state.correctCount / total).coerceAtLeast(5)
-            QuizMode.LESSON -> when {
-                perfect -> lesson.xpReward
-                else -> (lesson.xpReward * state.correctCount / total).coerceAtLeast(5)
-            }
+            QuizMode.LESSON -> (lesson.xpReward * state.correctCount.coerceAtMost(total) / total).coerceAtLeast(5)
         }
 
         val lessonId = lesson.id
+        // Lo que se muestra debe coincidir con lo que se abona: repetir una lección da menos XP
+        val earnedXp = if (state.mode == QuizMode.LESSON) {
+            ProgressRules.lessonXp(baseXp, firstTime = lessonId !in progress.value.completedLessons)
+        } else baseXp
         val crownsBefore = if (state.mode == QuizMode.LESSON) state.crownsBefore else 0
 
         viewModelScope.launch {
             val achievements = when (state.mode) {
                 QuizMode.LESSON -> repository.completeLesson(
                     lessonId = lessonId,
-                    xpReward = earnedXp,
+                    xpReward = baseXp,
                     perfect = perfect,
                     commandCorrectCount = state.commandCorrectCount
                 )
@@ -324,6 +424,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 CourseData.getNextLessonId(lessonId)
             } else null
 
+            if (state.mode == QuizMode.LESSON) {
+                _lastActiveLessonId.value = nextLesson ?: lessonId
+            }
+
             _quizState.value = state.copy(
                 quizState = QuizState.COMPLETED,
                 earnedXp = earnedXp,
@@ -331,7 +435,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 crownsAfter = crownsAfter,
                 nextLessonId = nextLesson
             )
+            isFinishing = false
         }
+    }
+
+    fun setLastActiveLesson(lessonId: String) {
+        _lastActiveLessonId.value = lessonId
     }
 
     fun exitQuiz() {
@@ -347,6 +456,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetProgress() {
         viewModelScope.launch {
             repository.resetProgress()
+            reviewRepository.clearCache()
+            refreshReviewDueCount()
+            _lastActiveLessonId.value = null
+            terminalSession.reset()
+        }
+    }
+
+    fun updateUsername(newUsername: String) {
+        viewModelScope.launch {
+            repository.setUsername(newUsername)
+        }
+    }
+
+    fun setDevUnlockAllLevels(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setDevUnlockAllLevels(enabled)
+        }
+    }
+
+    fun setDevUnlockAllLessons(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setDevUnlockAllLessons(enabled)
+        }
+    }
+
+    fun devCompleteAllLessons(levelId: String = CourseData.LEVEL_BASIC) {
+        viewModelScope.launch {
+            repository.devCompleteAllLessons(levelId)
+        }
+    }
+
+    fun devResetLessonsToSequential() {
+        viewModelScope.launch {
+            repository.devResetLessonsToSequential()
         }
     }
 
@@ -381,6 +524,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _quizState.value
         val question = currentQuestion() ?: return false
         return when (question.type) {
+            QuestionType.THEORY -> true
+            QuestionType.ASSEMBLE_COMMAND -> state.assembledTokens.isNotEmpty()
             QuestionType.MULTIPLE_CHOICE,
             QuestionType.PREDICT_OUTPUT,
             QuestionType.MATCH_COMMAND -> state.selectedOptionIndex != null

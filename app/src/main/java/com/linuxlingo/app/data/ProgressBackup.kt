@@ -23,6 +23,7 @@ object ProgressBackup {
         json.put("correctCommands", prefs.getInt("correct_commands", 0))
         json.put("hasCompletedOnboarding", prefs.getBoolean("has_completed_onboarding", false))
         json.put("placementScore", prefs.getInt("placement_score", 0))
+        json.put("username", prefs.getString("username", "Linux Learner") ?: "Linux Learner")
 
         val completed = prefs.getStringSet("completed_lessons", emptySet()) ?: emptySet()
         json.put("completedLessons", org.json.JSONArray(completed.toList()))
@@ -36,6 +37,9 @@ object ProgressBackup {
         val unlocked = prefs.getStringSet("unlocked_levels", setOf(CourseData.LEVEL_BASIC)) ?: setOf(CourseData.LEVEL_BASIC)
         json.put("unlockedLevels", org.json.JSONArray(unlocked.toList()))
 
+        val missions = prefs.getStringSet("completed_missions", emptySet()) ?: emptySet()
+        json.put("completedMissions", org.json.JSONArray(missions.toList()))
+
         return json.toString(2)
     }
 
@@ -48,7 +52,7 @@ object ProgressBackup {
             editor.putInt("xp", json.optInt("xp", 0))
             editor.putInt("level", json.optInt("level", 1))
             editor.putInt("streak", json.optInt("streak", 0))
-            editor.putInt("hearts", json.optInt("hearts", ProgressRepository.MAX_HEARTS))
+            editor.putInt("hearts", json.optInt("hearts", ProgressRepository.MAX_HEARTS).coerceIn(0, ProgressRepository.MAX_HEARTS))
             editor.putLong("next_heart_regen_ms", json.optLong("nextHeartRegenMs", 0L))
             editor.putString("last_activity_date", json.optString("lastActivityDate", ""))
             editor.putInt("daily_xp", json.optInt("dailyXp", 0))
@@ -57,6 +61,7 @@ object ProgressBackup {
             editor.putInt("correct_commands", json.optInt("correctCommands", 0))
             editor.putBoolean("has_completed_onboarding", json.optBoolean("hasCompletedOnboarding", true))
             editor.putInt("placement_score", json.optInt("placementScore", 0))
+            editor.putString("username", json.optString("username", "Linux Learner"))
 
             editor.putStringSet("completed_lessons", jsonArrayToSet(json.optJSONArray("completedLessons")))
             editor.putStringSet("lesson_crowns", jsonArrayToSet(json.optJSONArray("lessonCrowns")))
@@ -65,6 +70,10 @@ object ProgressBackup {
                 "unlocked_levels",
                 jsonArrayToSet(json.optJSONArray("unlockedLevels")).ifEmpty { setOf(CourseData.LEVEL_BASIC) }
             )
+            // Los respaldos antiguos no incluían las misiones: en ese caso se conservan las actuales
+            if (json.has("completedMissions")) {
+                editor.putStringSet("completed_missions", jsonArrayToSet(json.optJSONArray("completedMissions")))
+            }
             editor.apply()
             true
         } catch (_: Exception) {

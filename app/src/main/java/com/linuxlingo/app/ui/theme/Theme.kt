@@ -6,7 +6,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
@@ -16,16 +15,21 @@ private val LinuxColorScheme = darkColorScheme(
     primaryContainer = LinuxPurpleGlow,
     onPrimaryContainer = LinuxPurpleLight,
     secondary = LinuxAccent,
-    onSecondary = LinuxBackground,
+    onSecondary = TextOnAccent,
     background = LinuxBackground,
     onBackground = TextPrimary,
     surface = LinuxSurface,
     onSurface = TextPrimary,
     surfaceVariant = LinuxCard,
+    surfaceContainerLowest = LinuxBackground,
+    surfaceContainerLow = LinuxSurface,
+    surfaceContainer = LinuxSurface,
+    surfaceContainerHigh = LinuxCard,
+    surfaceContainerHighest = LinuxCardHigh,
     onSurfaceVariant = TextSecondary,
     outline = LinuxBorder,
     error = RedHeart,
-    onError = Color.White
+    onError = Color(0xFF2B0808)
 )
 
 @Composable
@@ -34,14 +38,15 @@ fun LinuxLingoTheme(content: @Composable () -> Unit) {
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = LinuxBackground.toArgb()
-            window.navigationBarColor = LinuxBackground.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = false
+            insetsController.isAppearanceLightNavigationBars = false
         }
     }
 
     MaterialTheme(
         colorScheme = LinuxColorScheme,
+        typography = LinuxTypography,
         content = content
     )
 }

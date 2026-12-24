@@ -12,29 +12,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.linuxlingo.app.data.QuestionType
-import com.linuxlingo.app.ui.theme.GreenPrimary
+import com.linuxlingo.app.ui.components.Tag
 import com.linuxlingo.app.ui.theme.GreenSuccess
+import com.linuxlingo.app.ui.theme.JetBrainsMono
 import com.linuxlingo.app.ui.theme.LinuxAccent
-import com.linuxlingo.app.ui.theme.LinuxPurple
+import com.linuxlingo.app.ui.theme.LinuxBorder
 import com.linuxlingo.app.ui.theme.LinuxPurpleLight
 import com.linuxlingo.app.ui.theme.RedHeart
 import com.linuxlingo.app.ui.theme.TerminalBackground
+import com.linuxlingo.app.ui.theme.TerminalPanel
 import com.linuxlingo.app.ui.theme.TerminalPrompt
 import com.linuxlingo.app.ui.theme.TerminalText
+import com.linuxlingo.app.ui.theme.TextSecondary
 
 @Composable
 fun TerminalCommandInput(
@@ -53,7 +62,7 @@ fun TerminalCommandInput(
     val borderColor = when (isCorrect) {
         true -> GreenSuccess
         false -> RedHeart
-        null -> Color(0xFF2D2D2D)
+        null -> LinuxBorder
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -73,14 +82,14 @@ fun TerminalCommandInput(
                     Text(
                         text = "usuario@linux:~$",
                         color = TerminalPrompt,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = JetBrainsMono,
                         fontSize = 13.sp
                     )
                     if (isCorrect != null) {
                         Text(
-                            text = if (isCorrect) "✓ CORRECTO" else "✗ INCORRECTO",
+                            text = if (isCorrect) "Correcto" else "Incorrecto",
                             color = if (isCorrect) GreenSuccess else RedHeart,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMono,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )
@@ -93,7 +102,7 @@ fun TerminalCommandInput(
                     Text(
                         text = prefix,
                         color = LinuxAccent,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = JetBrainsMono,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -103,10 +112,10 @@ fun TerminalCommandInput(
                         enabled = enabled,
                         textStyle = TextStyle(
                             color = TerminalText,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMono,
                             fontSize = 18.sp
                         ),
-                        cursorBrush = SolidColor(GreenPrimary),
+                        cursorBrush = SolidColor(LinuxAccent),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { if (enabled) onSubmit() }),
@@ -115,8 +124,8 @@ fun TerminalCommandInput(
                             if (value.isEmpty()) {
                                 Text(
                                     text = placeholder,
-                                    color = Color(0xFF6B6B6B),
-                                    fontFamily = FontFamily.Monospace,
+                                    color = TextSecondary,
+                                    fontFamily = JetBrainsMono,
                                     fontSize = 18.sp
                                 )
                             }
@@ -129,7 +138,7 @@ fun TerminalCommandInput(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp)
-                            .background(Color(0xFF14141E), RoundedCornerShape(8.dp))
+                            .background(TerminalPanel, RoundedCornerShape(8.dp))
                             .border(1.dp, borderColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                             .padding(10.dp)
                     ) {
@@ -140,7 +149,7 @@ fun TerminalCommandInput(
                                 false -> RedHeart
                                 else -> TerminalText
                             },
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMono,
                             fontSize = 13.5.sp,
                             lineHeight = 18.sp
                         )
@@ -151,10 +160,10 @@ fun TerminalCommandInput(
 
         if (showHint && hint.isNotBlank()) {
             Text(
-                text = "💡 $hint",
+                text = "Pista: $hint",
                 modifier = Modifier.padding(top = 12.dp, start = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF6B6B6B)
+                color = TextSecondary
             )
         }
     }
@@ -162,21 +171,14 @@ fun TerminalCommandInput(
 
 @Composable
 fun QuestionTypeBadge(type: QuestionType) {
-    val (label, bg, fg) = when (type) {
-        QuestionType.TYPE_COMMAND -> Triple("⌨️ Escribe el comando", TerminalBackground, LinuxAccent)
-        QuestionType.PREDICT_OUTPUT -> Triple("🔮 ¿Qué imprime?", Color(0xFF1A237E).copy(0.3f), Color(0xFF7986CB))
-        QuestionType.MATCH_COMMAND -> Triple("🔗 Empareja comando", LinuxPurple.copy(0.2f), LinuxPurpleLight)
-        QuestionType.FILL_FLAG -> Triple("🚩 Completa la bandera", Color(0xFF1B5E20).copy(0.2f), GreenPrimary)
-        QuestionType.MULTIPLE_CHOICE -> Triple("📝 Opción múltiple", LinuxPurple.copy(0.2f), LinuxPurpleLight)
+    val (label, icon, color) = when (type) {
+        QuestionType.THEORY -> Triple("Concepto", Icons.Default.Lightbulb, LinuxAccent)
+        QuestionType.ASSEMBLE_COMMAND -> Triple("Arma el comando", Icons.Default.Extension, LinuxPurpleLight)
+        QuestionType.TYPE_COMMAND -> Triple("Escribe el comando", Icons.Default.Keyboard, LinuxPurpleLight)
+        QuestionType.PREDICT_OUTPUT -> Triple("Predice la salida", Icons.Default.Terminal, LinuxPurpleLight)
+        QuestionType.MATCH_COMMAND -> Triple("Elige el comando", Icons.Default.Link, LinuxPurpleLight)
+        QuestionType.FILL_FLAG -> Triple("Completa la opción", Icons.Default.EditNote, LinuxPurpleLight)
+        QuestionType.MULTIPLE_CHOICE -> Triple("Elige una respuesta", Icons.Default.Checklist, LinuxPurpleLight)
     }
-
-    Text(
-        text = label,
-        modifier = Modifier
-            .background(bg, RoundedCornerShape(20.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        color = fg,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold
-    )
+    Tag(label, color, icon = icon)
 }

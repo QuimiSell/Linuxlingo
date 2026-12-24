@@ -1,74 +1,125 @@
 package com.linuxlingo.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Troubleshoot
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.linuxlingo.app.data.CourseData
 import com.linuxlingo.app.data.CourseLevel
 import com.linuxlingo.app.data.CourseUnit
 import com.linuxlingo.app.data.Lesson
 import com.linuxlingo.app.data.LessonType
 import com.linuxlingo.app.data.ProgressRepository
-import com.linuxlingo.app.data.QuestionType
+import com.linuxlingo.app.data.SysAdminMissions
 import com.linuxlingo.app.data.UserProgress
+import com.linuxlingo.app.ui.components.IconTile
+import com.linuxlingo.app.ui.components.KeyButton
+import com.linuxlingo.app.ui.components.KeyTone
+import com.linuxlingo.app.ui.components.Panel
+import com.linuxlingo.app.ui.components.ProgressTrack
 import com.linuxlingo.app.ui.components.ResponsiveContainer
+import com.linuxlingo.app.ui.components.Tux
+import com.linuxlingo.app.ui.components.TuxMood
+import com.linuxlingo.app.ui.components.levelIcon
+import com.linuxlingo.app.ui.components.unitIcon
 import com.linuxlingo.app.ui.theme.BlueXp
-import com.linuxlingo.app.ui.theme.GreenDark
-import com.linuxlingo.app.ui.theme.GreenLight
-import com.linuxlingo.app.ui.theme.GreenPrimary
-import com.linuxlingo.app.ui.theme.GreenSurface
+import com.linuxlingo.app.ui.theme.GreenSuccess
+import com.linuxlingo.app.ui.theme.JetBrainsMono
+import com.linuxlingo.app.ui.theme.LinuxAccent
+import com.linuxlingo.app.ui.theme.LinuxBackground
 import com.linuxlingo.app.ui.theme.LinuxBorder
 import com.linuxlingo.app.ui.theme.LinuxCard
+import com.linuxlingo.app.ui.theme.LinuxPurple
+import com.linuxlingo.app.ui.theme.LinuxPurpleGlow
+import com.linuxlingo.app.ui.theme.LinuxPurpleLight
 import com.linuxlingo.app.ui.theme.LinuxSurface
 import com.linuxlingo.app.ui.theme.LockedGray
 import com.linuxlingo.app.ui.theme.OrangeStreak
-import com.linuxlingo.app.ui.theme.PathLine
-import com.linuxlingo.app.ui.theme.PurpleLevel
-import com.linuxlingo.app.ui.util.formatHeartCountdown
+import com.linuxlingo.app.ui.theme.RedHeart
+import com.linuxlingo.app.ui.theme.TextOnAccent
+import com.linuxlingo.app.ui.theme.TextPrimary
 import com.linuxlingo.app.ui.theme.TextSecondary
 import com.linuxlingo.app.ui.util.WindowInfo
+import com.linuxlingo.app.ui.util.formatHeartCountdown
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
@@ -80,443 +131,647 @@ fun HomeScreen(
     onLessonClick: (String) -> Unit,
     reviewDueCount: Int = 0,
     onStartReview: () -> Unit = {},
+    onOpenMissions: () -> Unit = {},
     windowInfo: WindowInfo,
+    lastActiveLessonId: String? = null,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val unlockedLevels = CourseData.levels.filter { isLevelUnlocked(it.id) }
-    var selectedLevelId by remember(unlockedLevels) {
-        mutableStateOf(unlockedLevels.lastOrNull()?.id ?: CourseData.LEVEL_BASIC)
+    // Nivel inicial: el de la última lección abierta o el primero desbloqueado con lecciones pendientes
+    val defaultLevelId = remember(progress.completedLessons, progress.unlockedLevels, lastActiveLessonId) {
+        lastActiveLessonId?.let { CourseData.getLevelForLesson(it)?.id }
+            ?: CourseData.levels.firstOrNull {
+                isLevelUnlocked(it.id) && it.id != CourseData.LEVEL_MASTER &&
+                    !CourseData.isLevelComplete(it.id, progress.completedLessons)
+            }?.id
+            ?: CourseData.LEVEL_BASIC
     }
-    val selectedLevel = CourseData.getLevelById(selectedLevelId) ?: CourseData.levels.first()
+    var selectedLevelId by remember(defaultLevelId) { mutableStateOf(defaultLevelId) }
+    val level = CourseData.getLevelById(selectedLevelId) ?: CourseData.levels.first()
+    val levelUnlocked = isLevelUnlocked(level.id)
+
+    val targetLesson = remember(level.id, lastActiveLessonId, progress) {
+        val lessons = level.allLessons
+        lessons.find { it.id == lastActiveLessonId && isLessonUnlocked(it.id) }
+            ?: lessons.find { it.id !in progress.completedLessons && isLessonUnlocked(it.id) }
+            ?: lessons.firstOrNull()
+    }
+    val targetUnitId = level.units.find { unit -> unit.lessons.any { it.id == targetLesson?.id } }?.id
+    var expandedUnits by remember(level.id, targetUnitId) { mutableStateOf(setOfNotNull(targetUnitId)) }
+
+    // Filas planas: la lista solo compone lo que se ve, aunque el nivel tenga 100 lecciones
+    val rows = remember(level.id, expandedUnits, levelUnlocked) {
+        if (!levelUnlocked) emptyList() else buildPathRows(level, expandedUnits)
+    }
+    val headerCount = 4
+    val targetRow = rows.indexOfFirst { it is PathRow.Node && it.lesson.id == targetLesson?.id }
+    val scope = rememberCoroutineScope()
 
     ResponsiveContainer(windowInfo = windowInfo, modifier = modifier) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            StatsBar(progress, heartCountdownMs, windowInfo)
-            DailyGoalBar(progress)
+        Column(Modifier.fillMaxSize()) {
+            StatsBar(progress, heartCountdownMs, windowInfo.horizontalPadding)
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = windowInfo.horizontalPadding, vertical = 12.dp)
-            ) {
-                WelcomeHeader(windowInfo, progress)
-
-                if (reviewDueCount > 0) {
-                    ReviewCard(reviewDueCount, onStartReview)
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                LevelSelector(
-                    levels = CourseData.levels,
-                    selectedId = selectedLevelId,
-                    isLevelUnlocked = isLevelUnlocked,
-                    progress = progress,
-                    onSelect = { selectedLevelId = it }
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                if (!isLevelUnlocked(selectedLevel.id)) {
-                    LockedLevelCard(selectedLevel)
-                } else {
-                    LevelProgressCard(selectedLevel, progress)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    selectedLevel.units.forEachIndexed { index, unit ->
-                        UnitSection(
-                            unit = unit,
-                            unitIndex = index,
-                            progress = progress,
-                            isLessonUnlocked = isLessonUnlocked,
-                            getCrowns = getCrowns,
-                            onLessonClick = onLessonClick,
-                            windowInfo = windowInfo
+            Box(Modifier.weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = windowInfo.horizontalPadding,
+                        end = windowInfo.horizontalPadding,
+                        top = 8.dp,
+                        bottom = 88.dp
+                    )
+                ) {
+                    item(key = "hero") {
+                        ContinueCard(
+                            lesson = targetLesson.takeIf { levelUnlocked },
+                            isCompleted = targetLesson?.id in progress.completedLessons,
+                            isFirstLesson = progress.completedLessons.isEmpty(),
+                            todayXp = progress.todayXp,
+                            onStart = { targetLesson?.let { onLessonClick(it.id) } }
                         )
-                        if (index < selectedLevel.units.size - 1) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    item(key = "shortcuts") {
+                        Column(
+                            Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (reviewDueCount > 0) {
+                                ShortcutRow(
+                                    icon = Icons.Default.Replay,
+                                    tint = OrangeStreak,
+                                    title = "Repaso pendiente",
+                                    subtitle = if (reviewDueCount == 1) "1 pregunta por afianzar" else "$reviewDueCount preguntas por afianzar",
+                                    onClick = onStartReview
+                                )
+                            }
+                            ShortcutRow(
+                                icon = Icons.Default.Troubleshoot,
+                                tint = GreenSuccess,
+                                title = "Misiones SysAdmin",
+                                subtitle = "${progress.completedMissions.size} de ${SysAdminMissions.allMissions.size} incidentes resueltos",
+                                onClick = onOpenMissions
+                            )
+                        }
+                    }
+                    item(key = "levels") {
+                        LevelSelector(
+                            selectedId = level.id,
+                            isLevelUnlocked = isLevelUnlocked,
+                            onSelect = { selectedLevelId = it }
+                        )
+                    }
+                    item(key = "summary_${level.id}") {
+                        if (levelUnlocked) {
+                            LevelSummary(
+                                level = level,
+                                progress = progress,
+                                allExpanded = expandedUnits.size == level.units.size,
+                                onToggleAll = {
+                                    expandedUnits = if (expandedUnits.size == level.units.size) emptySet()
+                                    else level.units.map { it.id }.toSet()
+                                }
+                            )
+                        } else {
+                            LockedLevelCard(level)
+                        }
+                    }
+                    items(rows, key = { it.key }, contentType = { it::class }) { row ->
+                        when (row) {
+                            is PathRow.Header -> UnitHeader(
+                                unit = row.unit,
+                                progress = progress,
+                                isUnlocked = row.unit.lessons.any { isLessonUnlocked(it.id) },
+                                isExpanded = row.unit.id in expandedUnits,
+                                onToggle = {
+                                    expandedUnits = if (row.unit.id in expandedUnits) expandedUnits - row.unit.id
+                                    else expandedUnits + row.unit.id
+                                }
+                            )
+                            is PathRow.Node -> LessonNode(
+                                row = row,
+                                isCompleted = row.lesson.id in progress.completedLessons,
+                                isUnlocked = isLessonUnlocked(row.lesson.id),
+                                isTarget = row.lesson.id == targetLesson?.id,
+                                crowns = getCrowns(row.lesson.id),
+                                labelWidth = windowInfo.lessonNodeWidth,
+                                onClick = { onLessonClick(row.lesson.id) }
+                            )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(32.dp))
-            }
-        }
-    }
-}
 
-@Composable
-private fun ReviewCard(dueCount: Int, onStartReview: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("🔄 Repasar", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = GreenDark)
-                Text(
-                    "$dueCount preguntas pendientes de repaso",
-                    fontSize = 13.sp,
-                    color = TextSecondary
+                // Atajo para volver a la lección en curso cuando queda fuera de pantalla
+                val direction by remember(targetRow) {
+                    derivedStateOf {
+                        val visible = listState.layoutInfo.visibleItemsInfo
+                        val target = headerCount + targetRow
+                        when {
+                            targetRow < 0 || visible.isEmpty() || listState.firstVisibleItemIndex < 2 -> 0
+                            target < visible.first().index -> -1
+                            target > visible.last().index -> 1
+                            else -> 0
+                        }
+                    }
+                }
+                BackToLessonButton(
+                    direction = direction,
+                    onClick = { scope.launch { listState.animateScrollToItem(headerCount + targetRow, -300) } },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
                 )
             }
-            Button(
-                onClick = onStartReview,
-                colors = ButtonDefaults.buttonColors(containerColor = OrangeStreak),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("REPASAR", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+    }
+}
+
+private sealed interface PathRow {
+    val key: String
+
+    data class Header(val unit: CourseUnit) : PathRow {
+        override val key get() = "unit_${unit.id}"
+    }
+
+    data class Node(val lesson: Lesson, val prevX: Float?, val x: Float, val nextX: Float?) : PathRow {
+        override val key get() = "lesson_${lesson.id}"
+    }
+}
+
+/** Desplazamiento horizontal de cada nodo (en dp): el camino serpentea en ciclos de ocho lecciones. */
+private val PATH_WAVE = floatArrayOf(0f, 40f, 58f, 40f, 0f, -40f, -58f, -40f)
+
+private fun buildPathRows(level: CourseLevel, expanded: Set<String>): List<PathRow> = buildList {
+    level.units.forEach { unit ->
+        add(PathRow.Header(unit))
+        if (unit.id in expanded) {
+            unit.lessons.forEachIndexed { i, lesson ->
+                add(
+                    PathRow.Node(
+                        lesson = lesson,
+                        prevX = if (i > 0) PATH_WAVE[(i - 1) % 8] else null,
+                        x = PATH_WAVE[i % 8],
+                        nextX = if (i < unit.lessons.lastIndex) PATH_WAVE[(i + 1) % 8] else null
+                    )
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DailyGoalBar(progress: UserProgress) {
-    val goal = ProgressRepository.DAILY_XP_GOAL
-    val todayXp = if (progress.dailyXpDate == progress.lastActivityDate || progress.dailyXp > 0) {
-        progress.dailyXp
-    } else progress.dailyXp
-    val fraction = (todayXp.toFloat() / goal).coerceIn(0f, 1f)
-
+private fun StatsBar(progress: UserProgress, heartCountdownMs: Long, horizontalPadding: Dp) {
+    val isOwner = progress.isOwnerTokenActive
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(LinuxSurface)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text("🎯", fontSize = 16.sp)
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Meta diaria: $todayXp / $goal XP", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .height(8.dp),
-                color = GreenPrimary,
-                trackColor = GreenSurface
+        Stat(Icons.Default.Star, "Nv ${progress.level}", LinuxPurpleLight, "Nivel ${progress.level}")
+        Stat(
+            Icons.Default.LocalFireDepartment, "${progress.activeStreak}",
+            if (progress.activeStreak > 0) OrangeStreak else LockedGray,
+            "Racha de ${progress.activeStreak} días"
+        )
+        Stat(Icons.Default.Bolt, "${progress.xp}", BlueXp, "${progress.xp} puntos de experiencia")
+        Stat(
+            icon = Icons.Default.Favorite,
+            value = when {
+                isOwner -> "∞"
+                heartCountdownMs > 0L -> "${progress.hearts} · ${formatHeartCountdown(heartCountdownMs)}"
+                else -> "${progress.hearts}"
+            },
+            color = RedHeart,
+            description = if (isOwner) "Vidas infinitas" else "${progress.hearts} de ${ProgressRepository.MAX_HEARTS} vidas"
+        )
+    }
+}
+
+@Composable
+private fun Stat(icon: ImageVector, value: String, color: Color, description: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = description }
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(value, style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMono, color = color, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ContinueCard(
+    lesson: Lesson?,
+    isCompleted: Boolean,
+    isFirstLesson: Boolean,
+    todayXp: Int,
+    onStart: () -> Unit
+) {
+    val goal = ProgressRepository.DAILY_XP_GOAL
+    val goalReached = todayXp >= goal
+
+    Panel(color = LinuxPurpleGlow, padding = 20.dp) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        lesson == null -> "Nivel bloqueado"
+                        isCompleted -> "Repasa esta lección"
+                        isFirstLesson -> "Tu primera lección"
+                        else -> "Sigue donde lo dejaste"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LinuxPurpleLight
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    lesson?.title ?: "Termina el nivel anterior",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextPrimary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    lesson?.description ?: "Elige un nivel desbloqueado para continuar.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary.copy(alpha = 0.75f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Tux(width = 84.dp, mood = if (goalReached) TuxMood.Happy else TuxMood.Neutral)
+        }
+        if (lesson != null) {
+            Spacer(Modifier.height(16.dp))
+            KeyButton(
+                text = if (isCompleted) "Repasar lección" else if (isFirstLesson) "Empezar" else "Continuar",
+                icon = Icons.Default.PlayArrow,
+                onClick = onStart,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                if (goalReached) "Meta de hoy cumplida" else "Meta de hoy",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary.copy(alpha = 0.85f)
+            )
+            Text(
+                "$todayXp / $goal XP",
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = JetBrainsMono,
+                color = if (goalReached) GreenSuccess else LinuxAccent
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        ProgressTrack(
+            fraction = todayXp.toFloat() / goal,
+            color = if (goalReached) GreenSuccess else LinuxAccent,
+            track = Color(0xFF3C3268)
+        )
+    }
+}
+
+@Composable
+private fun ShortcutRow(icon: ImageVector, tint: Color, title: String, subtitle: String, onClick: () -> Unit) {
+    Panel(padding = 14.dp, onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(icon, tint)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+            Icon(
+                Icons.Default.KeyboardArrowDown, null, tint = TextSecondary,
+                modifier = Modifier.rotate(-90f)
             )
         }
     }
 }
 
 @Composable
-private fun LevelSelector(
-    levels: List<CourseLevel>,
-    selectedId: String,
-    isLevelUnlocked: (String) -> Boolean,
-    progress: UserProgress,
-    onSelect: (String) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+private fun LevelSelector(selectedId: String, isLevelUnlocked: (String) -> Boolean, onSelect: (String) -> Unit) {
+    val state = rememberLazyListState(CourseData.levels.indexOfFirst { it.id == selectedId }.coerceAtLeast(0))
+    LazyRow(
+        state = state,
+        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        levels.forEach { level ->
-            val unlocked = isLevelUnlocked(level.id)
-            val completed = CourseData.isLevelComplete(level.id, progress.completedLessons)
+        itemsIndexed(CourseData.levels, key = { _, l -> l.id }) { _, level ->
             val selected = level.id == selectedId
-
-            Card(
-                modifier = Modifier
-                    .clickable(enabled = unlocked) { onSelect(level.id) },
-                colors = CardDefaults.cardColors(
-                    containerColor = when {
-                        selected -> GreenPrimary
-                        unlocked -> LinuxCard
-                        else -> LockedGray.copy(alpha = 0.3f)
-                    }
-                ),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(if (selected) 4.dp else 1.dp)
+            val unlocked = isLevelUnlocked(level.id)
+            val content = when {
+                selected -> Color.White
+                unlocked -> TextPrimary
+                else -> LockedGray
+            }
+            Surface(
+                selected = selected,
+                onClick = { onSelect(level.id) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) LinuxPurple else LinuxCard
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (unlocked) level.emoji else "🔒",
-                        fontSize = 20.sp
+                    Icon(
+                        if (unlocked) levelIcon(level.id) else Icons.Default.Lock,
+                        null, tint = content, modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = level.title,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) Color.White else if (unlocked) GreenDark else LockedGray,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = when {
-                                completed -> "✅ Completado"
-                                unlocked -> level.subtitle
-                                else -> "Bloqueado"
-                            },
-                            fontSize = 10.sp,
-                            color = if (selected) Color.White.copy(0.8f) else TextSecondary
-                        )
-                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(level.title, style = MaterialTheme.typography.titleSmall, color = content)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LevelSummary(level: CourseLevel, progress: UserProgress, allExpanded: Boolean, onToggleAll: () -> Unit) {
+    val total = level.allLessons.size
+    val done = level.allLessons.count { it.id in progress.completedLessons }
+    Column(Modifier.padding(top = 18.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$done de $total lecciones",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (allExpanded) "Contraer todo" else "Ver todo",
+                style = MaterialTheme.typography.labelMedium,
+                color = LinuxPurpleLight,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onToggleAll)
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+            )
+        }
+        ProgressTrack(done.toFloat() / total.coerceAtLeast(1), color = GreenSuccess, track = LinuxCard)
     }
 }
 
 @Composable
 private fun LockedLevelCard(level: CourseLevel) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0)),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("🔒", fontSize = 48.sp)
-            Text("Nivel ${level.title} bloqueado", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(
-                "Completa el examen del nivel anterior para desbloquearlo",
-                color = TextSecondary,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(top = 8.dp)
-            )
+    val isMastery = level.id == CourseData.LEVEL_MASTER
+    Panel(modifier = Modifier.fillMaxWidth().padding(top = 18.dp), padding = 22.dp) {
+        IconTile(Icons.Default.Lock, if (isMastery) LinuxAccent else LockedGray)
+        Spacer(Modifier.height(14.dp))
+        Text("Nivel ${level.title}", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (isMastery) "Este nivel está en preparación. Esto es lo que incluirá:"
+            else "Aprueba el examen del nivel anterior para desbloquearlo. Esto es lo que aprenderás:",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary
+        )
+        level.units.forEach { unit ->
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(unitIcon(unit.id), null, tint = LinuxPurpleLight, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(unit.title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            }
         }
     }
 }
 
 @Composable
-private fun LevelProgressCard(level: CourseLevel, progress: UserProgress) {
-    val total = level.allLessons.size
-    val done = level.allLessons.count { it.id in progress.completedLessons }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = GreenSurface),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("${level.emoji} ${level.title}: $done/$total lecciones", fontWeight = FontWeight.SemiBold, color = GreenDark)
-            LinearProgressIndicator(
-                progress = { done.toFloat() / total.coerceAtLeast(1) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .height(8.dp),
-                color = GreenPrimary,
-                trackColor = LinuxBorder
-            )
-        }
+private fun UnitHeader(
+    unit: CourseUnit,
+    progress: UserProgress,
+    isUnlocked: Boolean,
+    isExpanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val total = unit.lessons.size
+    val done = unit.lessons.count { it.id in progress.completedLessons }
+    val isComplete = total > 0 && done == total
+    val rotation by animateFloatAsState(if (isExpanded) 180f else 0f, label = "chevron")
+    val tint = when {
+        isComplete -> GreenSuccess
+        isUnlocked -> LinuxPurpleLight
+        else -> LockedGray
     }
-}
 
-@Composable
-private fun WelcomeHeader(windowInfo: WindowInfo, progress: UserProgress) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = GreenPrimary),
-        shape = RoundedCornerShape(20.dp)
+    Panel(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        color = if (isExpanded) LinuxCard else LinuxSurface,
+        padding = 14.dp,
+        onClick = onToggle
     ) {
-        Row(
-            modifier = Modifier.padding(if (windowInfo.isTablet) 28.dp else 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("🐧", fontSize = if (windowInfo.isTablet) 48.sp else 36.sp)
-            Spacer(modifier = Modifier.width(16.dp))
-            Column {
-                Text("LinuxLingo", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(if (isComplete) Icons.Default.Check else unitIcon(unit.id), tint)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    "${CourseData.getAllLessons().size} lecciones · ${progress.completedLessons.size} completadas",
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.85f)
+                    unit.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isUnlocked) TextPrimary else TextSecondary
+                )
+                Text(
+                    when {
+                        total == 0 -> "Próximamente"
+                        done == 0 -> if (total == 1) "1 lección" else "$total lecciones"
+                        else -> "$done de $total lecciones"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isComplete) GreenSuccess else TextSecondary
                 )
             }
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                if (isExpanded) "Contraer" else "Expandir",
+                tint = TextSecondary,
+                modifier = Modifier.rotate(rotation)
+            )
         }
-    }
-}
-
-@Composable
-private fun StatsBar(progress: UserProgress, heartCountdownMs: Long, windowInfo: WindowInfo) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(GreenPrimary)
-            .padding(horizontal = windowInfo.horizontalPadding, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        StatItem("🔥", "${progress.streak}", "Racha")
-        StatItem("⚡", "${progress.xp}", "XP")
-        StatItem(
-            icon = "❤️",
-            value = "${progress.hearts}/${ProgressRepository.MAX_HEARTS}",
-            label = if (heartCountdownMs > 0L) formatHeartCountdown(heartCountdownMs) else "Vidas"
-        )
-        StatItem("⭐", "Nv.${progress.level}", "Nivel")
-    }
-}
-
-@Composable
-private fun StatItem(icon: String, value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(icon, fontSize = 18.sp)
-        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Text(label, color = Color.White.copy(0.8f), fontSize = 10.sp)
-    }
-}
-
-@Composable
-private fun UnitSection(
-    unit: CourseUnit,
-    unitIndex: Int,
-    progress: UserProgress,
-    isLessonUnlocked: (String) -> Boolean,
-    getCrowns: (String) -> Int,
-    onLessonClick: (String) -> Unit,
-    windowInfo: WindowInfo
-) {
-    UnitHeader(unit, windowInfo)
-    unit.lessons.forEachIndexed { lessonIndex, lesson ->
-        val isLeft = (lessonIndex + unitIndex) % 2 == 0
-        LessonNode(
-            lesson = lesson,
-            isCompleted = lesson.id in progress.completedLessons,
-            isUnlocked = isLessonUnlocked(lesson.id),
-            crowns = getCrowns(lesson.id),
-            isLeft = isLeft,
-            hasCommands = lesson.questions.any { it.type == QuestionType.TYPE_COMMAND },
-            nodeWidth = windowInfo.lessonNodeWidth,
-            onClick = { if (isLessonUnlocked(lesson.id)) onLessonClick(lesson.id) }
-        )
-        if (lessonIndex < unit.lessons.size - 1) {
-            PathConnector(isLeft = isLeft, nodeWidth = windowInfo.lessonNodeWidth)
-        }
-    }
-}
-
-@Composable
-private fun UnitHeader(unit: CourseUnit, windowInfo: WindowInfo) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = LinuxCard),
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(if (windowInfo.isTablet) 18.dp else 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(unit.emoji, fontSize = 28.sp)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(unit.title, fontWeight = FontWeight.Bold, color = GreenDark, fontSize = 16.sp)
-                if (unit.description.isNotBlank()) {
-                    Text(unit.description, fontSize = 12.sp, color = TextSecondary)
-                }
-            }
+        if (isExpanded && unit.description.isNotBlank()) {
+            Text(
+                unit.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                modifier = Modifier.padding(top = 12.dp)
+            )
         }
     }
 }
 
 @Composable
 private fun LessonNode(
-    lesson: Lesson,
+    row: PathRow.Node,
     isCompleted: Boolean,
     isUnlocked: Boolean,
+    isTarget: Boolean,
     crowns: Int,
-    isLeft: Boolean,
-    hasCommands: Boolean,
-    nodeWidth: androidx.compose.ui.unit.Dp,
+    labelWidth: Dp,
     onClick: () -> Unit
 ) {
+    val lesson = row.lesson
     val isCheckpoint = lesson.type == LessonType.CHECKPOINT
+    val tone = when {
+        !isUnlocked -> KeyTone.Neutral
+        isCheckpoint -> KeyTone.Accent
+        isCompleted -> KeyTone.Success
+        else -> KeyTone.Primary
+    }
+    val icon = when {
+        !isUnlocked -> Icons.Default.Lock
+        isCheckpoint -> Icons.Default.EmojiEvents
+        isCompleted -> Icons.Default.Check
+        else -> Icons.Default.PlayArrow
+    }
+    val nodeSize = if (isTarget || isCheckpoint) 76.dp else 64.dp
+    val trailColor = if (isCompleted) GreenSuccess.copy(alpha = 0.55f) else LinuxBorder
 
-    Row(
-        modifier = Modifier
+    Box(
+        Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        horizontalArrangement = if (isLeft) Arrangement.Start else Arrangement.End
+            .drawBehind {
+                // Tramo del camino que pasa por este nodo, de borde a borde de la fila
+                val cx = size.width / 2
+                val stroke = Stroke(6.dp.toPx(), cap = StrokeCap.Round)
+                val nodeX = cx + row.x.dp.toPx()
+                val nodeY = 66.dp.toPx()
+                row.prevX?.let {
+                    val x = cx + ((it + row.x) / 2).dp.toPx()
+                    drawPath(
+                        Path().apply { moveTo(x, 0f); quadraticBezierTo(nodeX, nodeY / 3, nodeX, nodeY) },
+                        if (isUnlocked) GreenSuccess.copy(alpha = 0.55f) else LinuxBorder, style = stroke
+                    )
+                }
+                row.nextX?.let {
+                    val x = cx + ((it + row.x) / 2).dp.toPx()
+                    drawPath(
+                        Path().apply { moveTo(nodeX, nodeY); quadraticBezierTo(nodeX, size.height * 0.8f, x, size.height) },
+                        trailColor, style = stroke
+                    )
+                }
+            }
+            .padding(top = 22.dp, bottom = 18.dp),
+        contentAlignment = Alignment.TopCenter
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(nodeWidth)
+            modifier = Modifier.offset(x = row.x.dp).widthIn(max = labelWidth)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (isCheckpoint) 72.dp else 64.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isCheckpoint && isCompleted -> Color(0xFFFFD700)
-                            isCheckpoint && isUnlocked -> Color(0xFFFF9600)
-                            isCompleted -> GreenPrimary
-                            isUnlocked -> GreenLight
-                            else -> LockedGray
-                        }
-                    )
-                    .border(3.dp, if (isCheckpoint) Color(0xFFE65100) else GreenDark, CircleShape)
-                    .clickable(enabled = isUnlocked, onClick = onClick),
-                contentAlignment = Alignment.Center
+            Box(Modifier.height(88.dp), contentAlignment = Alignment.Center) {
+                if (isTarget) TargetHalo(nodeSize)
+                NodeKey(icon, tone, nodeSize, isUnlocked, lesson.title, onClick)
+            }
+            Spacer(Modifier.height(8.dp))
+            // Fondo opaco: el camino pasa por detrás del texto sin cruzarlo
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.background(LinuxBackground, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
-                when {
-                    isCheckpoint -> Icon(Icons.Default.School, null, tint = Color.White, modifier = Modifier.size(32.dp))
-                    isCompleted -> Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(28.dp))
-                    !isUnlocked -> Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    else -> Icon(Icons.Default.Star, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                Text(
+                    lesson.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    textAlign = TextAlign.Center,
+                    color = if (isUnlocked) TextPrimary else LockedGray
+                )
+                if (crowns > 0) {
+                    Row(
+                        Modifier.padding(top = 3.dp).semantics(mergeDescendants = true) {
+                            contentDescription = "$crowns de ${ProgressRepository.MAX_CROWNS} coronas"
+                        }
+                    ) {
+                        repeat(ProgressRepository.MAX_CROWNS) { i ->
+                            Icon(
+                                Icons.Default.Star, null,
+                                tint = if (i < crowns) LinuxAccent else LinuxBorder,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                } else if (isUnlocked) {
+                    Text(
+                        if (isCheckpoint) "Examen · +${lesson.xpReward} XP" else "+${lesson.xpReward} XP",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
-            }
-
-            if (crowns > 0) {
-                Text("👑".repeat(crowns.coerceAtMost(3)), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                lesson.title,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = if (isUnlocked) MaterialTheme.colorScheme.onBackground else LockedGray
-            )
-            Text(lesson.description, fontSize = 10.sp, color = TextSecondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
-                Text("+${lesson.xpReward} XP", fontSize = 11.sp, color = BlueXp)
-                if (hasCommands) Icon(Icons.Default.Terminal, null, tint = GreenDark, modifier = Modifier.size(12.dp))
-                if (isCheckpoint) Text("🎓 Examen", fontSize = 10.sp, color = OrangeStreak)
             }
         }
     }
 }
 
 @Composable
-private fun PathConnector(isLeft: Boolean, nodeWidth: androidx.compose.ui.unit.Dp) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isLeft) Arrangement.Start else Arrangement.End
+private fun NodeKey(
+    icon: ImageVector,
+    tone: KeyTone,
+    size: Dp,
+    enabled: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val sink by animateDpAsState(if (pressed) 6.dp else 0.dp, tween(70), label = "node")
+    Box(
+        Modifier
+            .size(size)
+            .drawBehind {
+                drawCircle(tone.edge, center = center + Offset(0f, 6.dp.toPx()))
+            }
+            .offset(y = sink)
+            .clip(CircleShape)
+            .background(tone.face)
+            .clickable(interaction, null, enabled, label, Role.Button, onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .width(nodeWidth)
-                .height(20.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(20.dp)
-                    .background(PathLine, RoundedCornerShape(2.dp))
+        Icon(
+            icon,
+            contentDescription = if (enabled) label else "$label, bloqueada",
+            tint = if (enabled) tone.content else LockedGray,
+            modifier = Modifier.size(size * if (enabled) 0.48f else 0.34f)
+        )
+    }
+}
+
+/** Anillo que respira alrededor de la lección en curso; solo existe uno en pantalla. */
+@Composable
+private fun TargetHalo(nodeSize: Dp) {
+    val pulse by rememberInfiniteTransition(label = "halo").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "halo"
+    )
+    Box(
+        Modifier.size(nodeSize).drawBehind {
+            drawCircle(
+                LinuxAccent.copy(alpha = 0.9f - 0.5f * pulse),
+                radius = size.minDimension / 2 + (7 + 4 * pulse).dp.toPx(),
+                center = center + Offset(0f, 3.dp.toPx()),
+                style = Stroke(4.dp.toPx())
             )
+        }
+    )
+}
+
+@Composable
+private fun BackToLessonButton(direction: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = direction != 0,
+        enter = fadeIn() + slideInVertically { it },
+        exit = fadeOut() + slideOutVertically { it },
+        modifier = modifier
+    ) {
+        Surface(onClick = onClick, shape = CircleShape, color = LinuxAccent, shadowElevation = 8.dp) {
+            Row(
+                Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (direction < 0) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                    null, tint = TextOnAccent, modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Ir a mi lección", style = MaterialTheme.typography.labelLarge, color = TextOnAccent)
+            }
         }
     }
 }

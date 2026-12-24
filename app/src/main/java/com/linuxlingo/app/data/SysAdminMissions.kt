@@ -59,7 +59,9 @@ object SysAdminMissions {
                 engine.fs.touch(logDir, "crash_dump.log", "ERROR: core dumped...\n".repeat(500))
             },
             isResolved = { engine ->
-                engine.fs.findNode("/var/log/crash_dump.log") == null
+                // El objetivo admite eliminarlo o vaciarlo
+                val log = engine.fs.findNode("/var/log/crash_dump.log")
+                log == null || (log as? VirtualFile)?.content?.isBlank() == true
             }
         ),
 
