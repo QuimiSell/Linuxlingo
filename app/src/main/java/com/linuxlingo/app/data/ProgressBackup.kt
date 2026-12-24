@@ -40,6 +40,10 @@ object ProgressBackup {
         val missions = prefs.getStringSet("completed_missions", emptySet()) ?: emptySet()
         json.put("completedMissions", org.json.JSONArray(missions.toList()))
 
+        json.put("lastIncidentDate", prefs.getString("last_incident_date", "") ?: "")
+        json.put("lastIncidentRank", prefs.getString("last_incident_rank", "") ?: "")
+        json.put("incidentsSolved", prefs.getInt("incidents_solved", 0))
+
         return json.toString(2)
     }
 
@@ -70,6 +74,11 @@ object ProgressBackup {
                 "unlocked_levels",
                 jsonArrayToSet(json.optJSONArray("unlockedLevels")).ifEmpty { setOf(CourseData.LEVEL_BASIC) }
             )
+            if (json.has("incidentsSolved")) {
+                editor.putString("last_incident_date", json.optString("lastIncidentDate", ""))
+                editor.putString("last_incident_rank", json.optString("lastIncidentRank", ""))
+                editor.putInt("incidents_solved", json.optInt("incidentsSolved", 0))
+            }
             // Los respaldos antiguos no incluían las misiones: en ese caso se conservan las actuales
             if (json.has("completedMissions")) {
                 editor.putStringSet("completed_missions", jsonArrayToSet(json.optJSONArray("completedMissions")))

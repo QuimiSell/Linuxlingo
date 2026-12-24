@@ -30,6 +30,16 @@ App Android **100% offline** diseñada para dominar Linux desde **0 hasta Admini
 - **Pantalla de Celebración**: Contador de experiencia (XP) animado, racha de días de fuego 🔥, coronas de maestría 👑 y acceso directo a la siguiente lección.
 - **Ruta de Aprendizaje Gamificada**: 4 niveles jerárquicos (Básico 🐧, Intermedio 💻, Avanzado 🚀, Experto 🔐), selector de lecciones desbloqueables e interfaz moderna Dark Mode Cyber Glass.
 
+### 5. 🚨 Incidente del Día
+- **Un servidor averiado distinto cada fecha**, generado sin internet: proceso descontrolado, disco lleno o permisos rotos (9 averías).
+- Solo se muestra el síntoma. La causa se investiga con `top`, `journalctl`, `find`, `du`, `ls -l`...
+- **Panel en vivo** de CPU, disco y servicio, e informe final con rango (S, A, B, C) para compartir.
+
+### 6. 🎬 Modo Grabación
+- En **Terminal > Misiones > Grabar una lección** se elige cualquiera de las 9 averías.
+- Pantalla limpia y letra grande: cada toque en la consola teclea y ejecuta el siguiente comando.
+- La flecha circular repite la toma desde cero. Grabar no modifica el progreso.
+
 ---
 
 ## 5 niveles · 140 lecciones · 16 módulos temáticos en Básico (100% Completo) · ~1,000 preguntas

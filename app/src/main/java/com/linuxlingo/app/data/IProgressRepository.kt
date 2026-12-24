@@ -24,6 +24,8 @@ interface IProgressWriter {
     suspend fun devResetLessonsToSequential()
     suspend fun completeOnboarding(placementScore: Int)
     suspend fun completeMission(missionId: String, xpReward: Int): Set<String>
+    /** Registra el incidente del día. Devuelve el XP abonado: 0 si ya se había resuelto el de esa fecha. */
+    suspend fun completeDailyIncident(date: String, rank: IncidentRank): Int
     suspend fun addPracticeXp(xp: Int, commandCorrectCount: Int): Set<String>
     fun exportProgressJson(): String
     suspend fun importProgress(json: String): Boolean

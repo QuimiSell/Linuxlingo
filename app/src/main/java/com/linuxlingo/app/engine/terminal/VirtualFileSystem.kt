@@ -33,14 +33,31 @@ sealed class VirtualNode(
 
 class VirtualFile(
     name: String,
-    var content: String = "",
+    content: String = "",
     permissions: Int = 0x1A4, // 0644 octal (rw-r--r--)
     owner: String = "usuario",
     group: String = "usuario",
     modifiedTime: String = "Sep 12 12:00"
 ) : VirtualNode(name, permissions, owner, group, modifiedTime) {
     override val isDirectory: Boolean = false
-    override val size: Long get() = content.toByteArray().size.toLong()
+
+    /** Tamaño simulado para archivos enormes, sin ocupar esa memoria. Reescribir el contenido lo anula. */
+    var reportedSize: Long? = null
+
+    var content: String = content
+        set(value) {
+            field = value
+            reportedSize = null
+        }
+
+    /** Añadir texto no reduce un archivo enorme. */
+    fun append(text: String) {
+        val simulated = reportedSize
+        content += text
+        reportedSize = simulated?.plus(text.length)
+    }
+
+    override val size: Long get() = reportedSize ?: content.toByteArray().size.toLong()
 }
 
 class VirtualDirectory(
@@ -340,6 +357,7 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
 
         if (src is VirtualFile) {
             val copy = VirtualFile(destName, src.content, src.permissions, src.owner, src.group, "Nov 18 10:00")
+            copy.reportedSize = src.reportedSize
             copy.parent = destDir
             destDir.children[destName] = copy
         } else if (src is VirtualDirectory) {
@@ -350,6 +368,7 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
                 source.children.forEach { (name, child) ->
                     if (child is VirtualFile) {
                         val cf = VirtualFile(name, child.content, child.permissions, child.owner, child.group, child.modifiedTime)
+                        cf.reportedSize = child.reportedSize
                         cf.parent = target
                         target.children[name] = cf
                     } else if (child is VirtualDirectory) {
@@ -397,6 +416,16 @@ Sep 12 10:45:02 linuxlingo sudo: usuario : TTY=pts/0 ; PWD=/home/usuario ; USER=
 
         parent.children.remove(node.name)
         return Result.success(Unit)
+    }
+
+    /** Bytes que ocupa un nodo con todo lo que contiene. */
+    fun totalSize(node: VirtualNode): Long =
+        node.size + if (node is VirtualDirectory) node.children.values.sumOf { totalSize(it) } else 0L
+
+    /** Bytes de los archivos con tamaño simulado, los únicos que pesan en el disco virtual. */
+    fun simulatedBytes(node: VirtualNode = root): Long = when (node) {
+        is VirtualFile -> node.reportedSize ?: 0L
+        is VirtualDirectory -> node.children.values.sumOf { simulatedBytes(it) }
     }
 
     fun normalizePath(path: String): String {

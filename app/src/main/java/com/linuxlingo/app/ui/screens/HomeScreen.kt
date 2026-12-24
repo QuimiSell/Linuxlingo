@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Troubleshoot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -120,6 +121,7 @@ import com.linuxlingo.app.ui.theme.TextSecondary
 import com.linuxlingo.app.ui.util.WindowInfo
 import com.linuxlingo.app.ui.util.formatHeartCountdown
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 @Composable
 fun HomeScreen(
@@ -205,6 +207,14 @@ fun HomeScreen(
                                     onClick = onStartReview
                                 )
                             }
+                            val incidentSolved = progress.lastIncidentDate == LocalDate.now().toString()
+                            ShortcutRow(
+                                icon = Icons.Default.NotificationsActive,
+                                tint = if (incidentSolved) GreenSuccess else RedHeart,
+                                title = "Incidente del día",
+                                subtitle = if (incidentSolved) "Resuelto con rango ${progress.lastIncidentRank}" else "Un servidor ha caído y estás de guardia",
+                                onClick = onOpenMissions
+                            )
                             ShortcutRow(
                                 icon = Icons.Default.Troubleshoot,
                                 tint = GreenSuccess,

@@ -29,6 +29,9 @@ data class UserProgress(
     val hasCompletedOnboarding: Boolean = false,
     val placementScore: Int = 0,
     val completedMissions: Set<String> = emptySet(),
+    val lastIncidentDate: String = "",
+    val lastIncidentRank: String = "",
+    val incidentsSolved: Int = 0,
     val username: String = "Linux Learner",
     val devUnlockAllLevels: Boolean = false,
     val devUnlockAllLessons: Boolean = false
@@ -80,6 +83,9 @@ class ProgressRepository(
     private const val KEY_ONBOARDING = "has_completed_onboarding"
     private const val KEY_PLACEMENT = "placement_score"
     private const val KEY_COMPLETED_MISSIONS = "completed_missions"
+    private const val KEY_INCIDENT_DATE = "last_incident_date"
+    private const val KEY_INCIDENT_RANK = "last_incident_rank"
+    private const val KEY_INCIDENTS_SOLVED = "incidents_solved"
 
     const val MAX_HEARTS = 5
     const val HEART_REGEN_HOURS = 5
@@ -136,6 +142,9 @@ class ProgressRepository(
     hasCompletedOnboarding = prefs.getBoolean(KEY_ONBOARDING, false),
     placementScore = prefs.getInt(KEY_PLACEMENT, 0),
     completedMissions = prefs.getStringSet(KEY_COMPLETED_MISSIONS, emptySet()) ?: emptySet(),
+    lastIncidentDate = prefs.getString(KEY_INCIDENT_DATE, "") ?: "",
+    lastIncidentRank = prefs.getString(KEY_INCIDENT_RANK, "") ?: "",
+    incidentsSolved = prefs.getInt(KEY_INCIDENTS_SOLVED, 0),
     username = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME,
     devUnlockAllLevels = if ((prefs.getString(KEY_USERNAME, "") ?: "").trim().equals(OWNER_TOKEN, ignoreCase = true)) prefs.getBoolean(KEY_DEV_UNLOCK_LEVELS, true) else false,
     devUnlockAllLessons = if ((prefs.getString(KEY_USERNAME, "") ?: "").trim().equals(OWNER_TOKEN, ignoreCase = true)) prefs.getBoolean(KEY_DEV_UNLOCK_LESSONS, true) else false
@@ -258,6 +267,20 @@ class ProgressRepository(
     val achievements = awardAchievements()
     refresh()
     achievements
+  }
+
+  override suspend fun completeDailyIncident(date: String, rank: IncidentRank): Int = withContext(Dispatchers.IO) {
+    if (prefs.getString(KEY_INCIDENT_DATE, "") == date) return@withContext 0
+    val editor = prefs.edit()
+      .putString(KEY_INCIDENT_DATE, date)
+      .putString(KEY_INCIDENT_RANK, rank.name)
+      .putInt(KEY_INCIDENTS_SOLVED, prefs.getInt(KEY_INCIDENTS_SOLVED, 0) + 1)
+    addXp(editor, rank.xp)
+    updateStreak(editor)
+    editor.apply()
+    awardAchievements()
+    refresh()
+    rank.xp
   }
 
   override suspend fun loseHeart(): Int = withContext(Dispatchers.IO) {

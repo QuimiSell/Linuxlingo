@@ -8,6 +8,7 @@ import com.linuxlingo.app.data.CommandValidator
 import com.linuxlingo.app.data.CourseData
 import com.linuxlingo.app.data.Lesson
 import com.linuxlingo.app.data.LessonType
+import com.linuxlingo.app.data.IncidentReport
 import com.linuxlingo.app.data.InteractiveLessonEngine
 import com.linuxlingo.app.data.ProgressRepository
 import com.linuxlingo.app.data.ProgressRules
@@ -450,6 +451,12 @@ class MainViewModel @JvmOverloads constructor(
     fun completeMission(missionId: String, xpReward: Int) {
         viewModelScope.launch {
             repository.completeMission(missionId, xpReward)
+        }
+    }
+
+    fun completeDailyIncident(report: IncidentReport) {
+        viewModelScope.launch {
+            repository.completeDailyIncident(report.date.toString(), report.rank)
         }
     }
 

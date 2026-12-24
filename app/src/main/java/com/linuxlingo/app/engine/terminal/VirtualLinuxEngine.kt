@@ -4,6 +4,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Servicio caído: [reason] aparece en su registro y solo vuelve a arrancar cuando [isFixed] se cumple. */
+class ServiceFault(val reason: String, val isFixed: (VirtualLinuxEngine) -> Boolean)
+
 class VirtualLinuxEngine(
     val fs: VirtualFileSystem = VirtualFileSystem(),
     val processTable: VirtualProcessTable = VirtualProcessTable()
@@ -21,6 +24,19 @@ class VirtualLinuxEngine(
         "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     )
     private val commandHistory = mutableListOf<String>()
+    private val serviceFaults = mutableMapOf<String, ServiceFault>()
+
+    fun failService(service: String, fault: ServiceFault) {
+        serviceFaults[service] = fault
+    }
+
+    fun isServiceUp(service: String): Boolean = service !in serviceFaults
+
+    fun cpuPercent(): Int = (processTable.getAll().sumOf { it.cpu } + 2).toInt().coerceIn(0, 100)
+
+    fun diskPercent(): Int = (diskUsedGb() * 100 / DISK_TOTAL_GB + 2).toInt().coerceAtMost(100)
+
+    private fun diskUsedGb(): Long = DISK_BASE_GB + fs.simulatedBytes() / BYTES_PER_GB
 
     fun getCurrentPath(): String = fs.pathToNode(cwd)
 
@@ -46,6 +62,7 @@ class VirtualLinuxEngine(
         previousCwd = cwd
         currentUser = "usuario"
         commandHistory.clear()
+        serviceFaults.clear()
     }
 
     /**
@@ -298,8 +315,9 @@ class VirtualLinuxEngine(
             "chgrp" -> "✓ Grupo propietario actualizado correctamente."
             "groups" -> "usuario sudo adm www-data docker"
             "traceroute", "tracepath" -> execTraceroute(args)
-            "pgrep" -> "620\n621"
-            "pkill", "killall" -> "✓ Señal enviada a procesos coincidentes (${args.lastOrNull() ?: "proceso"})."
+            "pgrep" -> matchingProcesses(args).joinToString("\n") { it.pid.toString() }
+            "truncate" -> execTruncate(args)
+            "pkill", "killall" -> execPkill(cmd, args)
             "jobs" -> "[1]+  Stopped                 sleep 100"
             "fg" -> "Reanudando trabajo en primer plano (${args.firstOrNull() ?: "%1"})."
             "bg" -> "[1]+ sleep 100 &"
@@ -384,7 +402,8 @@ class VirtualLinuxEngine(
         val kb = bytes / 1024.0
         if (kb < 1024) return String.format(Locale.US, "%.1fK", kb)
         val mb = kb / 1024.0
-        return String.format(Locale.US, "%.1fM", mb)
+        if (mb < 1024) return String.format(Locale.US, "%.1fM", mb)
+        return String.format(Locale.US, "%.1fG", mb / 1024.0)
     }
 
     private fun execCd(args: List<String>): String {
@@ -659,25 +678,62 @@ class VirtualLinuxEngine(
     }
 
     private fun execChmod(args: List<String>): String {
-        if (args.size < 2) return "chmod: falta un operando"
-        val modeStr = args[0]
-        val targetPath = args[1]
+        val operands = args.filter { it != "-R" }
+        if (operands.size < 2) return "chmod: falta un operando"
+        val modeStr = operands[0]
+        val targetPath = operands[1]
         val node = fs.findNode(targetPath, cwd) ?: return "chmod: no se puede acceder a '$targetPath': No existe el archivo o el directorio"
 
-        val octal = modeStr.toIntOrNull(8)
-        if (octal != null) {
-            node.permissions = octal
-            return ""
+        node.permissions = modeStr.toIntOrNull(8)
+            ?: applySymbolicMode(modeStr, node.permissions)
+            ?: return "chmod: modo inválido: '$modeStr'"
+        return ""
+    }
+
+    /** Modos como +x, u+rw, go-rwx o u=rw,g=r. Devuelve null si no se entiende. */
+    private fun applySymbolicMode(mode: String, current: Int): Int? {
+        var result = current
+        for (clause in mode.split(",")) {
+            val (who, op, what) = SYMBOLIC_MODE.matchEntire(clause)?.destructured ?: return null
+            var bits = 0
+            if ('r' in what) bits = bits or 4
+            if ('w' in what) bits = bits or 2
+            if ('x' in what) bits = bits or 1
+            val targets = if (who.isEmpty() || 'a' in who) "ugo" else who
+            for (target in targets.toSet()) {
+                val shift = when (target) { 'u' -> 6; 'g' -> 3; else -> 0 }
+                result = when (op) {
+                    "+" -> result or (bits shl shift)
+                    "-" -> result and (bits shl shift).inv()
+                    else -> (result and (7 shl shift).inv()) or (bits shl shift)
+                }
+            }
         }
-        if (modeStr == "+x") {
-            node.permissions = node.permissions or 0x49 // set x bit for u, g, o
-            return ""
-        }
-        if (modeStr == "-x") {
-            node.permissions = node.permissions and 0x1B6 // clear x bit
-            return ""
-        }
-        return "chmod: modo inválido: '$modeStr'"
+        return result
+    }
+
+    private fun execTruncate(args: List<String>): String {
+        val target = args.lastOrNull()?.takeIf { it.toLongOrNull() == null && !it.startsWith("-") }
+            ?: return "truncate: falta un archivo como operando"
+        if ("-s" !in args && "-s0" !in args && "--size=0" !in args) return "truncate: debes indicar el tamaño, por ejemplo '-s 0'"
+        if ("-s" in args && args.getOrNull(args.indexOf("-s") + 1) != "0") return "truncate: este simulador solo admite '-s 0'"
+        val node = fs.findNode(target, cwd) as? VirtualFile
+            ?: return "truncate: no se puede abrir '$target': No existe el archivo"
+        node.content = ""
+        return ""
+    }
+
+    private fun matchingProcesses(args: List<String>): List<VirtualProcess> {
+        val pattern = args.lastOrNull { !it.startsWith("-") } ?: return emptyList()
+        return processTable.getAll().filter { it.command.contains(pattern) }
+    }
+
+    private fun execPkill(cmd: String, args: List<String>): String {
+        val pattern = args.lastOrNull { !it.startsWith("-") } ?: return "$cmd: falta el nombre del proceso"
+        val matches = matchingProcesses(args)
+        if (matches.isEmpty()) return "$cmd: ningún proceso coincide con '$pattern'"
+        val errors = matches.map { processTable.killProcess(it.pid) }.filter { !it.first }.map { it.second }
+        return errors.joinToString("\n").ifEmpty { "✓ Señal enviada a procesos coincidentes ($pattern)." }
     }
 
     private fun execChown(args: List<String>): String {
@@ -697,19 +753,19 @@ class VirtualLinuxEngine(
         return processTable.formatPs(aux)
     }
 
+    /** Columnas justas para la pantalla de un teléfono; como el top real, muestra solo el nombre del programa. */
     private fun execTop(): String {
-        return """top - 12:00:01 up 4:00, 1 user, load average: 0.12, 0.08, 0.05
-Tasks: 7 total, 1 running, 6 sleeping, 0 stopped, 0 zombie
-%Cpu(s):  1.5 us,  0.8 sy,  0.0 ni, 97.4 id,  0.2 wa,  0.0 hi,  0.1 si
-MiB Mem :   3920.4 total,   2140.2 free,    850.1 used,    930.1 buff/cache
-MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   2870.3 avail Mem
+        val cpu = cpuPercent()
+        val rows = processTable.getAll().sortedByDescending { it.cpu }.joinToString("\n") { p ->
+            val program = p.command.substringBefore(' ').substringAfterLast('/').trim(':', '-')
+            String.format(Locale.US, "%5d %-8s %5.1f %4.1f %s", p.pid, p.user, p.cpu, p.mem, program)
+        }
+        return """top - 12:00:01 up 4:00, 1 user
+%Cpu(s): $cpu us, ${100 - cpu} id
+MiB Mem: 3920 total, 2140 free
 
-    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
-    621 www-data  20   0   55100  14200   9100 S   0.2   0.6   0:03.12 nginx
-    340 root      20   0  224100   5200   3400 S   0.1   0.2   0:01.05 rsyslogd
-   1010 usuario   20   0   18500   9500   4200 S   0.0   0.4   0:00.45 bash
-      1 root      20   0  168240  11520   8100 S   0.0   0.4   0:02.10 systemd
-"""
+  PID USER      %CPU %MEM COMMAND
+""" + rows
     }
 
     private fun execKill(args: List<String>): String {
@@ -738,18 +794,23 @@ MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   2870.3 avail Mem
 
     private fun execDf(args: List<String>): String {
         val human = args.any { it.contains("h") }
+        val usedGb = diskUsedGb().coerceAtMost(DISK_TOTAL_GB)
+        val percent = diskPercent()
+        val freeGb = if (percent >= 100) 0 else (DISK_TOTAL_GB - usedGb - 2).coerceAtLeast(0)
+        val rootHuman = String.format("/dev/sda1        49G  %3dG  %3dG %3d%% /", usedGb, freeGb, percent)
+        val rootBlocks = String.format("/dev/sda1       51464384 %9d %9d %3d%% /", usedGb * 1048576, freeGb * 1048576, percent)
         return if (human) {
             """Filesystem      Size  Used Avail Use% Mounted on
 udev            1.9G     0  1.9G   0% /dev
 tmpfs           392M  1.2M  391M   1% /run
-/dev/sda1        49G   14G   33G  30% /
+$rootHuman
 tmpfs           1.9G     0  1.9G   0% /dev/shm
 """
         } else {
             """Filesystem     1K-blocks      Used Available Use% Mounted on
 udev             1994116         0   1994116   0% /dev
 tmpfs             401452      1204    400248   1% /run
-/dev/sda1       51464384  14238720  34588264  30% /
+$rootBlocks
 tmpfs            2007256         0   2007256   0% /dev/shm
 """
         }
@@ -803,6 +864,10 @@ rtt min/avg/max/mdev = 0.038/0.040/0.042/0.002 ms
 
     private fun execCurl(args: List<String>): String {
         val url = args.lastOrNull { !it.startsWith("-") } ?: return "curl: try 'curl --help' for more information"
+        if ("localhost" in url || "127.0.0.1" in url) {
+            if (!isServiceUp("tienda")) return "curl: (22) The requested URL returned error: 502 Bad Gateway"
+            if (!isServiceUp("postgresql")) return "curl: (22) The requested URL returned error: 500 Internal Server Error"
+        }
         return """<!DOCTYPE html>
 <html>
 <head><title>LinuxSellQ Service</title></head>
@@ -820,6 +885,7 @@ Comandos disponibles:
   ls, cd, pwd, cat, head, tail, wc, grep, echo, mkdir, touch, rm
   chmod, chown, ps, top, kill, whoami, id, uname, df, free
   date, hostname, ping, curl, man, tldr, clear, history, export
+  find, du, truncate, pkill, systemctl, journalctl
 
 Características avanzadas:
   - Tuberías:   cat /etc/passwd | grep usuario | wc -l
@@ -857,7 +923,7 @@ Características avanzadas:
 
         if (existing is VirtualFile) {
             if (append) {
-                existing.content += content + (if (content.endsWith("\n")) "" else "\n")
+                existing.append(content + (if (content.endsWith("\n")) "" else "\n"))
             } else {
                 existing.content = content + (if (content.endsWith("\n")) "" else "\n")
             }
@@ -932,10 +998,16 @@ Características avanzadas:
     private fun execFind(args: List<String>): String {
         var startPath = "."
         var namePattern = ""
+        var sizeFilter: (VirtualNode) -> Boolean = { true }
         var i = 0
         while (i < args.size) {
             if (args[i] == "-name" && i + 1 < args.size) {
                 namePattern = args[i + 1].removeSurrounding("\"").removeSurrounding("'")
+                i += 2
+            } else if (args[i] == "-size" && i + 1 < args.size) {
+                sizeFilter = parseSizeFilter(args[i + 1]) ?: return "find: argumento de -size inválido: '${args[i + 1]}'"
+                i += 2
+            } else if (args[i] in setOf("-type", "-perm", "-user", "-mtime", "-maxdepth")) {
                 i += 2
             } else if (!args[i].startsWith("-") && startPath == ".") {
                 startPath = args[i]
@@ -949,13 +1021,13 @@ Características avanzadas:
 
         val matches = mutableListOf<String>()
         fun walk(node: VirtualNode, currentPrefix: String) {
-            val path = if (currentPrefix == ".") "./${node.name}" else "$currentPrefix/${node.name}"
+            val path = "${currentPrefix.trimEnd('/')}/${node.name}"
             val matchesPattern = namePattern.isEmpty() ||
                 (namePattern.startsWith("*") && node.name.endsWith(namePattern.removePrefix("*"))) ||
                 (namePattern.endsWith("*") && node.name.startsWith(namePattern.removeSuffix("*"))) ||
                 node.name == namePattern
 
-            if (matchesPattern) matches.add(path)
+            if (matchesPattern && sizeFilter(node)) matches.add(path)
 
             if (node is VirtualDirectory) {
                 node.children.values.sortedBy { it.name }.forEach { child ->
@@ -964,7 +1036,7 @@ Características avanzadas:
             }
         }
         if (startNode is VirtualDirectory) {
-            matches.add(startPath)
+            if (sizeFilter(startNode)) matches.add(startPath)
             startNode.children.values.sortedBy { it.name }.forEach { child ->
                 walk(child, startPath)
             }
@@ -972,6 +1044,21 @@ Características avanzadas:
             matches.add(startPath)
         }
         return matches.joinToString("\n")
+    }
+
+    /** "+1G" = más de 1 GB, "-10M" = menos de 10 MB. */
+    private fun parseSizeFilter(raw: String): ((VirtualNode) -> Boolean)? {
+        val match = Regex("([+-]?)(\\d+)([ckMG]?)").matchEntire(raw) ?: return null
+        val (sign, number, unit) = match.destructured
+        val scale = when (unit) { "c" -> 1L; "k" -> 1024L; "M" -> 1024L * 1024; "G" -> BYTES_PER_GB; else -> 512L }
+        val bytes = number.toLong() * scale
+        return { node ->
+            when (sign) {
+                "+" -> node.size > bytes
+                "-" -> node.size < bytes
+                else -> node.size == bytes
+            }
+        }
     }
 
     private fun execWhich(args: List<String>): String {
@@ -1006,8 +1093,34 @@ Características avanzadas:
     }
 
     private fun execSystemctl(args: List<String>): String {
-        val action = args.firstOrNull() ?: "status"
-        val service = args.getOrNull(1)?.removeSuffix(".service") ?: "nginx"
+        if ("--failed" in args) {
+            return if (serviceFaults.isEmpty()) "0 loaded units listed." else
+                "  UNIT                 LOAD   ACTIVE SUB\n" + serviceFaults.keys.joinToString("\n") {
+                    String.format("● %-20s loaded failed failed", "$it.service")
+                }
+        }
+        val operands = args.filter { !it.startsWith("-") }
+        val action = operands.firstOrNull() ?: "status"
+        val service = operands.getOrNull(1)?.removeSuffix(".service")?.let { if (it == "sshd") "ssh" else it } ?: "nginx"
+        serviceFaults[service]?.let { fault ->
+            when (action) {
+                "status" -> return """● $service.service
+     Loaded: loaded (/lib/systemd/system/$service.service; enabled)
+     Active: failed (Result: exit-code)
+
+$service[4127]: ${fault.reason}"""
+                "is-active" -> return "failed"
+                "start", "restart", "reload" -> {
+                    if (!fault.isFixed(this)) {
+                        return "Job for $service.service failed because the control process exited with error code.\n" +
+                            "See \"journalctl -u $service\" for details."
+                    }
+                    serviceFaults.remove(service)
+                    return ""
+                }
+                else -> Unit
+            }
+        }
         return when (action) {
             "status" -> """● $service.service - $service service daemon
      Loaded: loaded (/lib/systemd/system/$service.service; enabled; vendor preset: enabled)
@@ -1027,7 +1140,15 @@ Características avanzadas:
 
     private fun execJournalctl(args: List<String>): String {
         val unitIdx = args.indexOf("-u").takeIf { it != -1 && it + 1 < args.size }
-        val unit = if (unitIdx != null) args[unitIdx + 1] else "systemd"
+        val unit = if (unitIdx != null) args[unitIdx + 1].removeSuffix(".service").let { if (it == "sshd") "ssh" else it } else "systemd"
+        val faults = if (unitIdx != null) serviceFaults.filterKeys { it == unit } else serviceFaults
+        if (faults.isNotEmpty()) {
+            return faults.entries.joinToString("\n") { (service, fault) ->
+                """Sep 13 00:14:02 linuxsellq systemd[1]: Starting $service.service...
+Sep 13 00:14:03 linuxsellq $service[4127]: ${fault.reason}
+Sep 13 00:14:03 linuxsellq systemd[1]: $service.service: Failed with result 'exit-code'."""
+            }
+        }
         return """-- Boot e7f8b91234567890abcdef1234567890 --
 Nov 18 08:00:01 linuxsellq $unit[1]: Starting service activities...
 Nov 18 08:00:05 linuxsellq $unit[1]: Service started successfully.
@@ -1179,8 +1300,28 @@ Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"""
      *-network: eth0 (192.168.1.42) UP"""
 
     private fun execDu(args: List<String>): String {
-        val target = args.lastOrNull { !it.startsWith("-") } ?: "."
-        return "4.2M\t$target"
+        val flags = args.filter { it.startsWith("-") && !it.startsWith("--") }
+        val human = flags.any { 'h' in it }
+        val summary = flags.any { 's' in it }
+        val includeFiles = flags.any { 'a' in it }
+        val target = args.lastOrNull { !it.startsWith("-") && it.toIntOrNull() == null } ?: "."
+        fun line(node: VirtualNode, path: String): String {
+            val bytes = fs.totalSize(node)
+            return "${if (human) formatHumanSize(bytes) else (bytes / 1024).coerceAtLeast(1).toString()}\t$path"
+        }
+
+        val isGlob = target == "*" || target.endsWith("/*")
+        val base = if (isGlob) target.dropLast(1) else target
+        val node = fs.findNode(base.ifEmpty { "." }, cwd)
+            ?: return "du: no se puede acceder a '$target': No existe el archivo o el directorio"
+        if (node !is VirtualDirectory) return line(node, target)
+
+        val children = node.children.values.sortedBy { it.name }
+        if (isGlob) return children.filter { !it.name.startsWith(".") }.joinToString("\n") { line(it, base + it.name) }
+        if (summary) return line(node, target)
+        val prefix = target.trimEnd('/')
+        return (children.filter { includeFiles || it.isDirectory }.map { line(it, "$prefix/${it.name}") } + line(node, target))
+            .joinToString("\n")
     }
 
     private fun execLn(args: List<String>): String {
@@ -1209,7 +1350,13 @@ Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"""
         val numeric = args.any { it.startsWith("-") && it.contains("n") }
         val unique = args.any { it.startsWith("-") && it.contains("u") }
         var lines = input.lines().filter { it.isNotEmpty() }
-        lines = if (numeric) {
+        lines = if (args.any { it.startsWith("-") && it.contains("h") }) {
+            lines.sortedBy { line ->
+                val size = line.trim().takeWhile { it.isDigit() || it == '.' }
+                val unit = line.trim().drop(size.length).firstOrNull()?.uppercaseChar()
+                (size.toDoubleOrNull() ?: 0.0) * when (unit) { 'K' -> 1024.0; 'M' -> 1048576.0; 'G' -> 1073741824.0; else -> 1.0 }
+            }
+        } else if (numeric) {
             lines.sortedBy { it.trim().takeWhile { c -> c.isDigit() || c == '-' }.toDoubleOrNull() ?: 0.0 }
         } else {
             lines.sorted()
@@ -1437,7 +1584,7 @@ web01 : ok=2 changed=1 unreachable=0 failed=0"""
                 "ps", "top", "kill", "whoami", "uname", "df", "du", "free", "uptime",
                 "lscpu", "lsblk", "lspci", "lsusb", "date", "man", "tldr", "which",
                 "whereis", "type", "ping", "curl", "wget", "ip", "ss", "dig", "ssh",
-                "scp", "apt", "dpkg", "sort", "uniq", "tee", "cut", "tar", "gzip",
+                "scp", "systemctl", "journalctl", "truncate", "pkill", "apt", "dpkg", "sort", "uniq", "tee", "cut", "tar", "gzip",
                 "zip", "unzip", "alias", "export", "env", "clear", "history", "sudo"
             )
             return allCommands.filter { it.startsWith(prefix) }
@@ -1455,5 +1602,12 @@ web01 : ok=2 changed=1 unreachable=0 failed=0"""
                 val child = searchDir.children[name]
                 if (child is VirtualDirectory) "$name/" else name
             }
+    }
+
+    private companion object {
+        const val BYTES_PER_GB = 1024L * 1024 * 1024
+        const val DISK_TOTAL_GB = 49L
+        const val DISK_BASE_GB = 14L
+        val SYMBOLIC_MODE = Regex("([ugoa]*)([+=-])([rwx]*)")
     }
 }

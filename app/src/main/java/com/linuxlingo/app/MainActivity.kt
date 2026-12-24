@@ -395,6 +395,7 @@ private fun MainContent(
             session = viewModel.terminalSession,
             progress = progress,
             onCompleteMission = remember(viewModel) { { missionId, xp -> viewModel.completeMission(missionId, xp) } },
+            onCompleteIncident = remember(viewModel) { { report -> viewModel.completeDailyIncident(report) } },
             windowInfo = windowInfo,
             modifier = modifier
         )
