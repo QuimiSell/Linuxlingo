@@ -12,7 +12,7 @@ interface IProgressionPolicy {
 
 /**
  * Default sequential progression policy:
- * - Creator mode ('ClaveDeCreador') overrides if enabled.
+ * - Creator mode overrides if enabled.
  * - Lessons must be completed in strict sequence within each level.
  * - Checkpoint requires all regular lessons of the level to be finished.
  */

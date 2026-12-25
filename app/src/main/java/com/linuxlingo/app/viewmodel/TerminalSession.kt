@@ -5,7 +5,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.linuxlingo.app.data.CustomLesson
 import com.linuxlingo.app.data.DailyIncident
+import com.linuxlingo.app.data.IncidentAttempt
 import com.linuxlingo.app.data.IncidentReport
 import com.linuxlingo.app.data.SysAdminMission
 import com.linuxlingo.app.engine.terminal.VirtualLinuxEngine
@@ -21,14 +23,16 @@ data class TerminalHistoryEntry(
 /** Guardia en curso: qué avería es y cómo va el jugador. */
 class ActiveIncident(
     val incident: DailyIncident,
-    /** Toma de grabación: la app teclea la solución y no se guarda progreso. */
-    val recording: Boolean = false,
-    private val startedAtMs: Long = System.currentTimeMillis()
+    /** Repetir uno ya resuelto no da XP ni cambia el rango del día. */
+    val isRepeat: Boolean = false,
+    from: IncidentAttempt = IncidentAttempt(incident.date.toString(), System.currentTimeMillis())
 ) {
-    /** Siguiente paso de la solución que se tecleará al grabar. */
-    var nextStep = 0
-    var commands by mutableIntStateOf(0)
-    var hintsUsed by mutableIntStateOf(0)
+    private val startedAtMs = from.startedAtMs
+    var commands by mutableIntStateOf(from.commands)
+    var hintsUsed by mutableIntStateOf(from.hints)
+
+    val attempt: IncidentAttempt
+        get() = IncidentAttempt(incident.date.toString(), startedAtMs, commands, hintsUsed)
 
     fun report(engine: VirtualLinuxEngine) = IncidentReport.of(
         date = incident.date,
@@ -39,37 +43,105 @@ class ActiveIncident(
     )
 }
 
+/** Toma de grabación: la app teclea [steps]. No tiene rango ni XP, y al terminar deja la consola como está. */
+class RecordingTake(val title: String, val steps: List<String>, val incident: DailyIncident? = null) {
+    /** Siguiente paso que se tecleará; también cuántos van. */
+    var nextStep by mutableIntStateOf(0)
+
+    constructor(incident: DailyIncident) : this(incident.title, incident.solution, incident)
+    constructor(lesson: CustomLesson) : this(lesson.title, lesson.commands)
+
+    /** La misma toma desde el principio. */
+    fun again() = RecordingTake(title, steps, incident)
+}
+
 /** Estado de la consola virtual: máquina, historial visible, tema y misión en curso. */
 class TerminalSession {
     val engine = VirtualLinuxEngine()
     val history = mutableStateListOf(WELCOME)
     var theme by mutableStateOf(TerminalThemeType.CYBERPUNK)
     var selectedTab by mutableIntStateOf(TAB_CONSOLE)
+
+    /** La lista de lecciones sigue abierta al volver de una toma. */
+    var lessonsExpanded by mutableStateOf(false)
     var activeMission by mutableStateOf<SysAdminMission?>(null)
     var activeIncident by mutableStateOf<ActiveIncident?>(null)
+        private set
+    var activeTake by mutableStateOf<RecordingTake?>(null)
+        private set
 
-    fun startIncident(incident: DailyIncident, recording: Boolean = false) {
-        engine.reset()
+    /** Último intento del día, aunque se haya salido de la guardia. */
+    private var lastAttempt: IncidentAttempt? = null
+
+    /**
+     * Toma la guardia con la máquina averiada de nuevo. Si ese día ya hubo un intento, aquí o en [saved],
+     * siguen contando sus pistas, sus comandos y su tiempo.
+     */
+    fun startIncident(incident: DailyIncident, saved: IncidentAttempt? = null, isRepeat: Boolean = false) {
+        val previous = listOfNotNull(activeIncident?.takeIf { !it.isRepeat }?.attempt, lastAttempt, saved)
+            .firstOrNull { !isRepeat && it.date == incident.date.toString() }
+        clearActivity()
         incident.setup(engine)
-        activeMission = null
-        activeIncident = ActiveIncident(incident, recording)
+        val active = if (previous != null) ActiveIncident(incident, from = previous) else ActiveIncident(incident, isRepeat)
+        if (!isRepeat) lastAttempt = active.attempt
+        activeIncident = active
         selectedTab = TAB_CONSOLE
-        history.clear()
         history.add(
             TerminalHistoryEntry(
                 prompt = "[guardia]",
                 command = incident.title,
-                output = if (recording) incident.symptom
-                else "${incident.symptom}\n\nEncuentra la causa, arréglala y cierra el incidente. Escribe 'help' si no sabes por dónde empezar."
+                output = "${incident.symptom}\n\nEncuentra la causa, arréglala y cierra el incidente. Escribe 'help' si no sabes por dónde empezar."
             )
         )
     }
 
-    fun reset() {
-        engine.reset()
-        activeMission = null
+    /** Sale de la guardia sin olvidar cómo iba el intento. */
+    fun leaveIncident() {
+        activeIncident?.takeIf { !it.isRepeat }?.let { lastAttempt = it.attempt }
         activeIncident = null
+    }
+
+    fun forgetAttempt() {
+        activeIncident = null
+        lastAttempt = null
+    }
+
+    /** Cada toma empieza en una máquina recién encendida, sin rastro de lo anterior. */
+    fun startTake(take: RecordingTake) {
+        clearActivity()
+        if (take.incident != null) take.incident.setup(engine) else engine.reset()
+        activeTake = take
+        selectedTab = TAB_CONSOLE
+        history.add(
+            if (take.incident != null) TerminalHistoryEntry("[guardia]", take.title, take.incident.symptom)
+            else TerminalHistoryEntry("#", take.title, "")
+        )
+    }
+
+    /** Vuelve a la lista de lecciones con la máquina limpia. */
+    fun endTake() {
+        reset()
+        selectedTab = TAB_MISSIONS
+    }
+
+    private fun clearActivity() {
+        leaveIncident()
+        activeMission = null
+        activeTake = null
         history.clear()
+    }
+
+    fun startMission(mission: SysAdminMission) {
+        clearActivity()
+        engine.reset()
+        mission.setup(engine)
+        activeMission = mission
+        selectedTab = TAB_CONSOLE
+    }
+
+    fun reset() {
+        clearActivity()
+        engine.reset()
         history.add(WELCOME)
     }
 

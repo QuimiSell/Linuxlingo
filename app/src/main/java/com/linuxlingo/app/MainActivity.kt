@@ -188,6 +188,8 @@ fun LinuxLingoApp(
             return@CompositionLocalProvider
         }
 
+        // Mientras se graba una toma no se ve la navegación: del encuadre sale con Atrás
+        val recording = selectedTab == 1 && viewModel.terminalSession.activeTake != null
         val pendingLesson = viewModel.getPendingLesson()
         val pendingExpressLesson = viewModel.getPendingExpressLesson()
 
@@ -239,7 +241,7 @@ fun LinuxLingoApp(
             )
         } else if (windowInfo.useNavigationRail) {
             Row(modifier = Modifier.fillMaxSize().background(LinuxBackground).systemBarsPadding()) {
-                NavigationRail(modifier = Modifier.fillMaxHeight(), containerColor = LinuxSurface) {
+                if (!recording) NavigationRail(modifier = Modifier.fillMaxHeight(), containerColor = LinuxSurface) {
                     Column(
                         modifier = Modifier.fillMaxHeight(),
                         verticalArrangement = Arrangement.Center
@@ -286,7 +288,7 @@ fun LinuxLingoApp(
             Scaffold(
                 containerColor = LinuxBackground,
                 bottomBar = {
-                    Box(
+                    if (!recording) Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(LinuxSurface),
@@ -396,6 +398,10 @@ private fun MainContent(
             progress = progress,
             onCompleteMission = remember(viewModel) { { missionId, xp -> viewModel.completeMission(missionId, xp) } },
             onCompleteIncident = remember(viewModel) { { report -> viewModel.completeDailyIncident(report) } },
+            onAttemptChange = viewModel::saveIncidentAttempt,
+            onSaveLesson = viewModel::saveCustomLesson,
+            onDeleteLesson = viewModel::deleteCustomLesson,
+            onTypingSpeedChange = viewModel::setTypingSpeed,
             windowInfo = windowInfo,
             modifier = modifier
         )

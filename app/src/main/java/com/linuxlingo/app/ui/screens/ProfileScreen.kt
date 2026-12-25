@@ -187,7 +187,7 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text("¿Borrar todo tu progreso?") },
-            text = { Text("Perderás XP, racha, logros y lecciones completadas. No se puede deshacer, salvo que hayas exportado una copia.") },
+            text = { Text("Perderás XP, racha, logros y lecciones completadas. No se puede deshacer, salvo que hayas exportado una copia. Tus lecciones para grabar se conservan.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -227,7 +227,7 @@ fun ProfileScreen(
                         placeholder = { Text("Ej. TuxExplorer") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (tempUsername.trim().equals(ProgressRepository.OWNER_TOKEN, ignoreCase = true)) {
+                    if (ProgressRepository.isOwner(tempUsername)) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Acceso de creador reconocido: vidas infinitas y panel desbloqueados.",

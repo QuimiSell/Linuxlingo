@@ -1,5 +1,6 @@
 package com.linuxlingo.app.data
 
+import com.linuxlingo.app.BuildConfig
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -96,12 +97,13 @@ class SequentialProgressionTest {
     }
 
     @Test
-    fun testClaveDeCreadorOwnerTokenInfiniteLives() {
-        val ownerProgress = UserProgress(username = "ClaveDeCreador")
-        assertTrue("Token ClaveDeCreador must activate owner status", ownerProgress.isOwnerTokenActive)
+    fun testOwnerTokenInfiniteLives() {
+        org.junit.Assume.assumeTrue("Sin owner.token en local.properties", BuildConfig.OWNER_TOKEN.isNotEmpty())
+        val ownerProgress = UserProgress(username = BuildConfig.OWNER_TOKEN)
+        assertTrue("Owner token must activate owner status", ownerProgress.isOwnerTokenActive)
         org.junit.Assert.assertEquals("Owner should have 0 ms wait for hearts", 0L, ownerProgress.millisUntilNextHeart())
 
-        val ownerLower = UserProgress(username = "clavedecreador")
+        val ownerLower = UserProgress(username = BuildConfig.OWNER_TOKEN.lowercase())
         assertTrue("Token must be case-insensitive", ownerLower.isOwnerTokenActive)
 
         val standardUser = UserProgress(username = "StandardStudent")
@@ -130,7 +132,7 @@ class SequentialProgressionTest {
     @Test
     fun testCreatorRecordingModeFreeNavigation() {
         val recordingProgress = UserProgress(
-            username = "ClaveDeCreador",
+            username = BuildConfig.OWNER_TOKEN,
             devUnlockAllLessons = true,
             devUnlockAllLevels = true
         )

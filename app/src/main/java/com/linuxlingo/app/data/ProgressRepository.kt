@@ -2,6 +2,7 @@
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.linuxlingo.app.BuildConfig
 import com.linuxlingo.app.security.AppSecurity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,12 +33,15 @@ data class UserProgress(
     val lastIncidentDate: String = "",
     val lastIncidentRank: String = "",
     val incidentsSolved: Int = 0,
+    val incidentAttempt: IncidentAttempt? = null,
+    val customLessons: List<CustomLesson> = emptyList(),
+    val typingSpeed: TypingSpeed = TypingSpeed.NORMAL,
     val username: String = "Linux Learner",
     val devUnlockAllLevels: Boolean = false,
     val devUnlockAllLessons: Boolean = false
 ) {
   val isOwnerTokenActive: Boolean
-    get() = username.trim().equals(ProgressRepository.OWNER_TOKEN, ignoreCase = true)
+    get() = ProgressRepository.isOwner(username)
 
   /** Racha y XP diario tal como cuentan hoy; los campos guardados pueden ser de otro día. */
   val activeStreak: Int
@@ -57,10 +61,11 @@ class ProgressRepository(
     private val progressionPolicy: IProgressionPolicy = SequentialProgressionPolicy()
 ) : IProgressRepository {
 
-  private val appContext = context.applicationContext
-
   companion object {
-    const val OWNER_TOKEN = "ClaveDeCreador"
+    /** Reconoce al creador por su clave; si la app se compiló sin clave, nadie lo es. */
+    fun isOwner(username: String): Boolean =
+      BuildConfig.OWNER_TOKEN.isNotEmpty() && username.trim().equals(BuildConfig.OWNER_TOKEN, ignoreCase = true)
+
     const val DEFAULT_USERNAME = "Linux Learner"
     const val MAX_USERNAME_LENGTH = 24
     private const val KEY_USERNAME = "username"
@@ -86,6 +91,8 @@ class ProgressRepository(
     private const val KEY_INCIDENT_DATE = "last_incident_date"
     private const val KEY_INCIDENT_RANK = "last_incident_rank"
     private const val KEY_INCIDENTS_SOLVED = "incidents_solved"
+    private const val KEY_INCIDENT_ATTEMPT = "incident_attempt"
+    private const val KEY_TYPING_SPEED = "typing_speed"
 
     const val MAX_HEARTS = 5
     const val HEART_REGEN_HOURS = 5
@@ -145,9 +152,12 @@ class ProgressRepository(
     lastIncidentDate = prefs.getString(KEY_INCIDENT_DATE, "") ?: "",
     lastIncidentRank = prefs.getString(KEY_INCIDENT_RANK, "") ?: "",
     incidentsSolved = prefs.getInt(KEY_INCIDENTS_SOLVED, 0),
+    incidentAttempt = IncidentAttempt.decode(prefs.getString(KEY_INCIDENT_ATTEMPT, "") ?: ""),
+    customLessons = CustomLessons.load(prefs),
+    typingSpeed = TypingSpeed.fromName(prefs.getString(KEY_TYPING_SPEED, null)),
     username = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME,
-    devUnlockAllLevels = if ((prefs.getString(KEY_USERNAME, "") ?: "").trim().equals(OWNER_TOKEN, ignoreCase = true)) prefs.getBoolean(KEY_DEV_UNLOCK_LEVELS, true) else false,
-    devUnlockAllLessons = if ((prefs.getString(KEY_USERNAME, "") ?: "").trim().equals(OWNER_TOKEN, ignoreCase = true)) prefs.getBoolean(KEY_DEV_UNLOCK_LESSONS, true) else false
+    devUnlockAllLevels = if (isOwner(prefs.getString(KEY_USERNAME, "") ?: "")) prefs.getBoolean(KEY_DEV_UNLOCK_LEVELS, true) else false,
+    devUnlockAllLessons = if (isOwner(prefs.getString(KEY_USERNAME, "") ?: "")) prefs.getBoolean(KEY_DEV_UNLOCK_LESSONS, true) else false
   )
   }
 
@@ -157,7 +167,7 @@ class ProgressRepository(
 
   private fun applyHeartRegeneration(): Boolean {
     val currentUsername = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME
-    if (currentUsername.trim().equals(OWNER_TOKEN, ignoreCase = true)) {
+    if (isOwner(currentUsername)) {
       if (prefs.getInt(KEY_HEARTS, MAX_HEARTS) < MAX_HEARTS) {
         prefs.edit().putInt(KEY_HEARTS, MAX_HEARTS).putLong(KEY_NEXT_HEART_REGEN, 0L).apply()
         return true
@@ -283,10 +293,30 @@ class ProgressRepository(
     rank.xp
   }
 
+  override suspend fun saveIncidentAttempt(attempt: IncidentAttempt) = withContext(Dispatchers.IO) {
+    prefs.edit().putString(KEY_INCIDENT_ATTEMPT, attempt.encode()).apply()
+    refresh()
+  }
+
+  override suspend fun saveCustomLesson(lesson: CustomLesson) = withContext(Dispatchers.IO) {
+    CustomLessons.save(prefs, lesson)
+    refresh()
+  }
+
+  override suspend fun deleteCustomLesson(id: String) = withContext(Dispatchers.IO) {
+    CustomLessons.delete(prefs, id)
+    refresh()
+  }
+
+  override suspend fun setTypingSpeed(speed: TypingSpeed) = withContext(Dispatchers.IO) {
+    prefs.edit().putString(KEY_TYPING_SPEED, speed.name).apply()
+    refresh()
+  }
+
   override suspend fun loseHeart(): Int = withContext(Dispatchers.IO) {
     val currentUsername = prefs.getString(KEY_USERNAME, DEFAULT_USERNAME) ?: DEFAULT_USERNAME
-    if (currentUsername.trim().equals(OWNER_TOKEN, ignoreCase = true)) {
-      // Dueño del sistema: token ClaveDeCreador activo, vidas infinitas
+    if (isOwner(currentUsername)) {
+      // Dueño del sistema: vidas infinitas
       return@withContext MAX_HEARTS
     }
     applyHeartRegeneration()
@@ -333,7 +363,7 @@ class ProgressRepository(
   override suspend fun setUsername(newUsername: String) = withContext(Dispatchers.IO) {
     val trimmed = newUsername.trim().take(MAX_USERNAME_LENGTH).ifEmpty { DEFAULT_USERNAME }
     val editor = prefs.edit().putString(KEY_USERNAME, trimmed)
-    if (trimmed.equals(OWNER_TOKEN, ignoreCase = true)) {
+    if (isOwner(trimmed)) {
       editor.putInt(KEY_HEARTS, MAX_HEARTS)
       editor.putLong(KEY_NEXT_HEART_REGEN, 0L)
     }
@@ -342,7 +372,12 @@ class ProgressRepository(
   }
 
   override suspend fun resetProgress() = withContext(Dispatchers.IO) {
+    // Las lecciones propias son trabajo del autor, no progreso: borrar el progreso no las toca
+    val lessons = CustomLessons.load(prefs)
+    val speed = TypingSpeed.fromName(prefs.getString(KEY_TYPING_SPEED, null))
     prefs.edit().clear().apply()
+    CustomLessons.store(prefs, lessons)
+    prefs.edit().putString(KEY_TYPING_SPEED, speed.name).apply()
     refresh()
   }
 
@@ -375,10 +410,10 @@ class ProgressRepository(
   fun hasCompletedOnboarding(): Boolean =
     prefs.getBoolean(KEY_ONBOARDING, false)
 
-  override fun exportProgressJson(): String = ProgressBackup.exportToJson(appContext)
+  override fun exportProgressJson(): String = ProgressBackup.exportToJson(prefs)
 
   override suspend fun importProgress(json: String): Boolean = withContext(Dispatchers.IO) {
-    val ok = ProgressBackup.importFromJson(appContext, json)
+    val ok = ProgressBackup.importFromJson(prefs, json)
     if (ok) refresh()
     ok
   }

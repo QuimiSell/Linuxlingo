@@ -4,6 +4,7 @@ import com.linuxlingo.app.engine.terminal.VirtualDirectory
 import com.linuxlingo.app.engine.terminal.VirtualFile
 import com.linuxlingo.app.engine.terminal.VirtualLinuxEngine
 import com.linuxlingo.app.engine.terminal.VirtualProcess
+import com.linuxlingo.app.engine.terminal.toPsStart
 
 data class SysAdminMission(
     val id: String,
@@ -31,12 +32,12 @@ object SysAdminMissions {
             emoji = "🚨",
             xpReward = 40,
             scenario = "Los clientes reportan que Nginx no puede arrancar tras un reinicio inesperado. Un archivo socket de bloqueo huérfano en /tmp está impidiendo el inicio.",
-            objective = "Encuentra el archivo de bloqueo '/tmp/nginx.lock' y elimínalo usando 'rm'.",
-            hint = "Verifica los archivos en /tmp con 'ls /tmp' y luego bórralo con 'rm /tmp/nginx.lock'.",
+            objective = "Encuentra el archivo de bloqueo '/tmp/nginx.lock' y elimínalo usando 'sudo rm': lo creó root y /tmp protege los archivos ajenos.",
+            hint = "Verifica los archivos en /tmp con 'ls /tmp' y luego bórralo con 'sudo rm /tmp/nginx.lock'.",
             solutionExplanation = "Cuando un daemon crashea, puede dejar archivos .lock o .pid residuales que impiden arrancar nuevas instancias.",
             setup = { engine ->
                 val tmp = engine.fs.findNode("/tmp") as? VirtualDirectory ?: engine.fs.mkdirPath("/tmp")
-                engine.fs.touch(tmp, "nginx.lock", "pid=620\nstatus=locked\n")
+                engine.fs.touch(tmp, "nginx.lock", "pid=620\nstatus=locked\n", owner = "root", group = "root")
             },
             isResolved = { engine ->
                 engine.fs.findNode("/tmp/nginx.lock") == null
@@ -51,12 +52,12 @@ object SysAdminMissions {
             emoji = "💾",
             xpReward = 45,
             scenario = "El monitor de Prometheus arrojó alerta crítica: el disco está casi al 100% de capacidad debido a un log descontrolado en /var/log.",
-            objective = "Inspecciona /var/log, identifica el log desbordado 'crash_dump.log' y elimínalo o vacíalo para liberar espacio.",
-            hint = "Usa 'ls -lh /var/log' para ver los tamaños de los archivos y elimina el archivo responsable.",
+            objective = "Inspecciona /var/log, identifica el log desbordado 'crash_dump.log' y elimínalo o vacíalo con sudo para liberar espacio.",
+            hint = "Usa 'ls -lh /var/log' para ver los tamaños y elimina el responsable con 'sudo rm', o vacíalo con 'sudo truncate -s 0'.",
             solutionExplanation = "La rotación de logs (logrotate) previene que archivos como crash_dump.log saturen las particiones del sistema.",
             setup = { engine ->
                 val logDir = engine.fs.findNode("/var/log") as? VirtualDirectory ?: engine.fs.mkdirPath("/var/log")
-                engine.fs.touch(logDir, "crash_dump.log", "ERROR: core dumped...\n".repeat(500))
+                engine.fs.touch(logDir, "crash_dump.log", "ERROR: core dumped...\n".repeat(500), owner = "root", group = "root")
             },
             isResolved = { engine ->
                 // El objetivo admite eliminarlo o vaciarlo
@@ -73,8 +74,8 @@ object SysAdminMissions {
             emoji = "⛏️",
             xpReward = 50,
             scenario = "La CPU del servidor está al 100% continuamente. El equipo de ciberseguridad sospecha de un binario minero no autorizado en segundo plano.",
-            objective = "Usa 'ps aux' para encontrar el proceso minero, anota su PID y termínalo inmediatamente con 'kill -9 <PID>'.",
-            hint = "Ejecuta 'ps aux' o 'ps aux | grep miner' para localizar el PID del proceso 'xmrig_miner', luego usa 'kill -9 <PID>'.",
+            objective = "Usa 'ps aux' para encontrar el proceso minero, anota su PID y termínalo inmediatamente con 'sudo kill -9 <PID>': es de otro usuario.",
+            hint = "Ejecuta 'ps aux' o 'ps aux | grep miner' para localizar el PID del proceso 'xmrig_miner', luego usa 'sudo kill -9 <PID>'.",
             solutionExplanation = "Los procesos rebeldes que consumen recursos deben terminarse con SIGKILL (-9) si no responden a la señal amable de terminación.",
             setup = { engine ->
                 engine.processTable.addProcess(
@@ -87,8 +88,8 @@ object SysAdminMissions {
                         rss = 45000,
                         tty = "?",
                         stat = "R",
-                        start = "03:14",
-                        time = "120:00",
+                        start = engine.now().minusHours(2).toPsStart(engine.now()),
+                        time = "118:12",
                         command = "./xmrig_miner --stratum=pool.supportxmr.com",
                         isProtected = false
                     )
@@ -107,8 +108,8 @@ object SysAdminMissions {
             emoji = "🛡️",
             xpReward = 60,
             scenario = "Un administrador descuidado ejecutó 'chmod 777' en archivos críticos del sistema. El archivo '/etc/shadow' (que contiene los hashes de contraseñas) ahora es legible por cualquier usuario.",
-            objective = "Restaura la seguridad cambiando los permisos de '/etc/shadow' a 600 (o 640) usando 'chmod 600 /etc/shadow'.",
-            hint = "Ejecuta 'chmod 600 /etc/shadow' o 'chmod 640 /etc/shadow' para blindar el archivo.",
+            objective = "Restaura la seguridad cambiando los permisos de '/etc/shadow' a 600 (o 640) usando 'sudo chmod 600 /etc/shadow'.",
+            hint = "El archivo es de root: ejecuta 'sudo chmod 600 /etc/shadow' o 'sudo chmod 640 /etc/shadow' para blindarlo.",
             solutionExplanation = "/etc/shadow NUNCA debe ser legible por usuarios normales. Sus permisos estrictos deben ser 0600 (rw-------) o 0640 propiedad de root:shadow.",
             setup = { engine ->
                 val shadow = engine.fs.findNode("/etc/shadow")
@@ -152,12 +153,12 @@ object SysAdminMissions {
             emoji = "🕵️",
             xpReward = 65,
             scenario = "Se sospecha que un atacante dejó una copia de una clave SSH privada oculta en el directorio /tmp llamada '.stolen_key'.",
-            objective = "Localiza el archivo oculto en /tmp y elimínalo permanentemente con 'rm /tmp/.stolen_key'.",
-            hint = "Los archivos que empiezan por '.' son ocultos. Usa 'ls -la /tmp' para verlos y bórralo con 'rm'.",
+            objective = "Localiza el archivo oculto en /tmp y elimínalo permanentemente con 'sudo rm /tmp/.stolen_key'.",
+            hint = "Los archivos que empiezan por '.' son ocultos. Usa 'ls -la /tmp' para verlos y bórralo con 'sudo rm': pertenece a www-data, la cuenta por la que entró.",
             solutionExplanation = "Los atacantes frecuentemente esconden artefactos maliciosos usando prefijos de punto (.) en directorios con permiso de escritura pública como /tmp.",
             setup = { engine ->
                 val tmp = engine.fs.findNode("/tmp") as? VirtualDirectory ?: engine.fs.mkdirPath("/tmp")
-                engine.fs.touch(tmp, ".stolen_key", "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret_token_1234\n-----END OPENSSH PRIVATE KEY-----\n")
+                engine.fs.touch(tmp, ".stolen_key", "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret_token_1234\n-----END OPENSSH PRIVATE KEY-----\n", permissions = 0x180, owner = "www-data", group = "www-data")
             },
             isResolved = { engine ->
                 engine.fs.findNode("/tmp/.stolen_key") == null

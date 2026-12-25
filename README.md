@@ -34,11 +34,12 @@ App Android **100% offline** diseñada para dominar Linux desde **0 hasta Admini
 - **Un servidor averiado distinto cada fecha**, generado sin internet: proceso descontrolado, disco lleno o permisos rotos (9 averías).
 - Solo se muestra el síntoma. La causa se investiga con `top`, `journalctl`, `find`, `du`, `ls -l`...
 - **Panel en vivo** de CPU, disco y servicio, e informe final con rango (S, A, B, C) para compartir.
+- **Permisos reales**: lo que no pertenece a `usuario` necesita `sudo`, como en un servidor de verdad.
 
 ### 6. 🎬 Modo Grabación
-- En **Terminal > Misiones > Grabar una lección** se elige cualquiera de las 9 averías.
-- Pantalla limpia y letra grande: cada toque en la consola teclea y ejecuta el siguiente comando.
-- La flecha circular repite la toma desde cero. Grabar no modifica el progreso.
+- En **Terminal > Misiones > Grabar una lección** se elige cualquiera de las 9 averías o una **lección propia**: un título y sus comandos, uno por línea. Las lecciones propias viajan en el respaldo.
+- Pantalla limpia y letra grande: cada toque en la consola teclea y ejecuta el siguiente comando, a velocidad lenta, normal o rápida.
+- La flecha circular repite la toma desde cero y Atrás sale de ella. Grabar no modifica el progreso.
 
 ---
 

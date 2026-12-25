@@ -4,7 +4,10 @@ import com.linuxlingo.app.engine.terminal.ServiceFault
 import com.linuxlingo.app.engine.terminal.VirtualFile
 import com.linuxlingo.app.engine.terminal.VirtualLinuxEngine
 import com.linuxlingo.app.engine.terminal.VirtualProcess
+import com.linuxlingo.app.engine.terminal.toLogTime
+import com.linuxlingo.app.engine.terminal.toPsStart
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.random.Random
 
@@ -20,7 +23,7 @@ data class IncidentVitals(val cpu: Int, val disk: Int, val service: ServiceState
 
 /**
  * Avería generada a partir de la fecha. El jugador solo ve [symptom]: la causa se descubre en la terminal.
- * [solution] es una secuencia de comandos que la resuelve; la usan los tests y el informe final.
+ * [solution] es una secuencia de comandos que la resuelve; la usan los tests, las tomas de grabación y el informe final.
  */
 data class DailyIncident(
     val date: LocalDate,
@@ -64,13 +67,20 @@ data class IncidentReport(
     val hints: Int,
     val collateral: List<String>
 ) {
-    val duration: String get() = if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s"
+    val duration: String
+        get() = when {
+            seconds < 60 -> "$seconds s"
+            seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
+            else -> "${seconds / 3600} h ${seconds / 60 % 60} min"
+        }
+    val commandsText: String get() = plural(commands, "comando", "comandos")
+    val hintsText: String get() = plural(hints, "pista", "pistas")
 
     /** Texto para compartir: no revela la causa, porque el incidente es el mismo para todos ese día. */
     fun shareText(): String = buildString {
         appendLine("🐧 LinuxSellQ · Incidente del ${date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))}")
         appendLine("Rango ${rank.name} · servidor recuperado")
-        appendLine("⏱ $duration · ⌨ $commands comandos · 💡 $hints pistas")
+        appendLine("⏱ $duration · ⌨ $commandsText · 💡 $hintsText")
         append(if (collateral.isEmpty()) "🛡 Sin daños colaterales" else "⚠ Daños colaterales: ${collateral.size}")
     }
 
@@ -90,10 +100,33 @@ data class IncidentReport(
     }
 }
 
+/** "1 pista", "2 pistas". */
+fun plural(count: Int, one: String, many: String): String = "$count ${if (count == 1) one else many}"
+
+/** Intento de un día. Se guarda para que salir y volver a entrar no borre pistas, comandos ni tiempo. */
+data class IncidentAttempt(val date: String, val startedAtMs: Long, val commands: Int = 0, val hints: Int = 0) {
+    fun encode(): String = "$date|$startedAtMs|$commands|$hints"
+
+    companion object {
+        fun decode(raw: String): IncidentAttempt? {
+            val parts = raw.split("|")
+            if (parts.size != 4) return null
+            return IncidentAttempt(
+                date = parts[0],
+                startedAtMs = parts[1].toLongOrNull() ?: return null,
+                commands = parts[2].toIntOrNull() ?: return null,
+                hints = parts[3].toIntOrNull() ?: return null
+            )
+        }
+    }
+}
+
 object DailyIncidents {
     const val CPU_ALERT = 85
     const val DISK_ALERT = 90
     private const val GB = 1024L * 1024 * 1024
+    private const val RUNAWAY_MINUTES = 361L
+    private const val DECOY_MINUTES = 9L
 
     /** Todas las averías posibles, una vez cada una, para grabar lecciones sin esperar a su día. */
     val library: List<DailyIncident> by lazy {
@@ -114,7 +147,18 @@ object DailyIncidents {
         }
     }
 
-    private fun nightHour(random: Random) = "%02d:%02d a. m.".format(random.nextInt(1, 6), random.nextInt(60))
+    /** Hora del aviso. El reloj de la máquina arranca en ella y los registros se fechan justo antes. */
+    private fun alertTime(date: LocalDate, random: Random): LocalDateTime = date.atTime(random.nextInt(1, 6), random.nextInt(60))
+
+    private fun LocalDateTime.asAlert() = format(DateTimeFormatter.ofPattern("HH:mm")) + " a. m."
+
+    /** Máquina limpia, con el reloj en [at], a la que [breakIt] le añade la avería. */
+    private fun machineAt(at: LocalDateTime, breakIt: VirtualLinuxEngine.() -> Unit): (VirtualLinuxEngine) -> Unit = {
+        it.reset(at)
+        it.breakIt()
+    }
+
+    private const val MODE = "{modo}"
 
     private fun octal(mode: String) = mode.toInt(8)
 
@@ -123,29 +167,32 @@ object DailyIncidents {
         return fs.touch(dir, path.substringAfterLast("/"), content, octal(mode), owner, owner)
     }
 
-    private fun VirtualLinuxEngine.logLine(line: String) {
+    private fun VirtualLinuxEngine.logLine(time: LocalDateTime, line: String) {
         val syslog = fs.findNode("/var/log/syslog") as? VirtualFile ?: return
-        syslog.content = syslog.content.trimEnd('\n') + "\n" + line + "\n"
+        syslog.append("${time.toLogTime()} linuxsellq $line\n")
+        syslog.modifiedAt = time
     }
 
     // ---------- Proceso descontrolado ----------
 
-    private class Culprit(val topic: String, val user: String, val command: String, val log: String, val explanation: String)
+    private class Culprit(
+        val topic: String, val user: String, val command: String, val log: String, val loggedMinutesAgo: Long, val explanation: String
+    )
 
     private val culprits = listOf(
         Culprit(
             "Un reporte en bucle", "usuario", "python3 /home/usuario/proyectos/reporte_ventas.py",
-            "CRON: reporte_ventas.py lleva 6 h en marcha; lo normal son 2 min",
+            "CRON: reporte_ventas.py lleva 6 h en marcha; lo normal son 2 min", 4,
             "Un reporte programado se quedó en un bucle. Conviene lanzarlo con 'timeout' para que no pueda pasarse de su tiempo."
         ),
         Culprit(
             "Reintentos sin pausa", "www-data", "node /srv/tienda/worker.js",
-            "worker.js: reintento 48213 sin espera entre intentos",
+            "worker.js: reintento 48213 sin espera entre intentos", 1,
             "El worker reintentaba sin pausa. Los reintentos necesitan una espera creciente y un máximo de intentos."
         ),
         Culprit(
             "Un minero oculto", "nobody", "/tmp/.cache/kdevtmpfsi",
-            "CRON: (nobody) CMD (/tmp/.cache/kdevtmpfsi)",
+            "CRON: (nobody) CMD (/tmp/.cache/kdevtmpfsi)", RUNAWAY_MINUTES,
             "Era un minero de criptomonedas que imita el nombre de un proceso del kernel. Tras matarlo hay que buscar por dónde entró."
         )
     )
@@ -158,29 +205,39 @@ object DailyIncidents {
         val decoyCpu = random.nextInt(200, 260) / 10.0
         val needed = mapOf(decoyPid to "el mantenimiento de PostgreSQL", 340 to "rsyslogd", 450 to "sshd", 620 to "nginx", 621 to "un worker de nginx")
 
-        fun process(pid: Int, user: String, cpu: Double, command: String) = VirtualProcess(
-            pid, user, cpu, 6.0, 412000, 98000, "?", "R", "00:12", "214:07", command
-        )
+        val alert = alertTime(date, random)
+        val kill = if (culprit.user == "usuario") "kill $pid" else "sudo kill $pid"
+
+        // TIME es CPU consumida: minutos en marcha por el porcentaje que gasta
+        fun process(pid: Int, user: String, cpu: Double, minutes: Long, command: String): VirtualProcess {
+            val cpuSeconds = (minutes * 60 * cpu / 100).toInt()
+            return VirtualProcess(
+                pid, user, cpu, 6.0, 412000, 98000, "?", "R", alert.minusMinutes(minutes).toPsStart(alert),
+                "%d:%02d".format(cpuSeconds / 60, cpuSeconds % 60), command
+            )
+        }
 
         return DailyIncident(
             date = date,
             kind = IncidentKind.RUNAWAY_PROCESS,
             title = "La tienda va lentísima",
             topic = culprit.topic,
-            symptom = "${nightHour(random)} Las páginas tardan 40 segundos en cargar y los clientes abandonan el carrito. Nadie ha desplegado nada hoy.",
+            symptom = "${alert.asAlert()} Las páginas tardan 40 segundos en cargar y los clientes abandonan el carrito. Nadie ha desplegado nada hoy.",
             service = "nginx",
             hints = listOf(
                 "Si todo va lento, mira primero qué está consumiendo la máquina: 'top' ordena los procesos por uso de CPU.",
                 "Hay dos procesos exigentes y uno es trabajo legítimo. Lee /var/log/syslog para distinguirlos.",
-                "El culpable es el PID $pid. Termínalo con 'kill $pid'."
+                "El culpable es el PID $pid. Termínalo con '$kill'." + if (culprit.user == "usuario") "" else " Es de ${culprit.user}, no tuyo: por eso hace falta sudo."
             ),
             explanation = culprit.explanation,
-            solution = listOf("top", "tail /var/log/syslog", "kill $pid"),
-            setup = { engine ->
-                engine.processTable.addProcess(process(pid, culprit.user, cpu, culprit.command))
-                engine.processTable.addProcess(process(decoyPid, "postgres", decoyCpu, "postgres: autovacuum worker tienda"))
-                engine.logLine("Sep 13 00:10:02 linuxsellq postgres[$decoyPid]: autovacuum programado en curso, termina solo")
-                engine.logLine("Sep 13 00:12:41 linuxsellq ${culprit.log}")
+            solution = listOf("top", "tail /var/log/syslog", kill),
+            setup = machineAt(alert) {
+                processTable.addProcess(process(pid, culprit.user, cpu, RUNAWAY_MINUTES, culprit.command))
+                processTable.addProcess(process(decoyPid, "postgres", decoyCpu, DECOY_MINUTES, "postgres: autovacuum worker tienda"))
+                listOf(
+                    DECOY_MINUTES to "postgres[$decoyPid]: autovacuum programado en curso, termina solo",
+                    culprit.loggedMinutesAgo to culprit.log
+                ).sortedByDescending { it.first }.forEach { (minutes, line) -> logLine(alert.minusMinutes(minutes), line) }
             },
             causeFixed = { it.processTable.findByPid(pid) == null },
             collateral = { engine ->
@@ -213,25 +270,28 @@ object DailyIncidents {
         val hogBytes = random.nextLong(30 * GB, 31 * GB)
         val dbPath = "/var/lib/postgresql/tienda.db"
         val dbBytes = 7 * GB / 2
+        val alert = alertTime(date, random)
 
         return DailyIncident(
             date = date,
             kind = IncidentKind.DISK_FULL,
             title = "No se puede comprar",
             topic = hog.topic,
-            symptom = "${nightHour(random)} La tienda carga, pero todos los pedidos fallan al guardarse. La base de datos se detuvo sola.",
+            symptom = "${alert.asAlert()} La tienda carga, pero todos los pedidos fallan al guardarse. La base de datos se detuvo sola.",
             service = "postgresql",
             hints = listOf(
                 "Pregúntale al servicio por qué se detuvo: 'journalctl -u postgresql'.",
-                "Busca qué ocupa tanto: 'find / -size +1G' muestra los archivos enormes. No todos sobran.",
-                "Borra ${hog.path} con 'rm' y luego levanta el servicio: 'systemctl restart postgresql'."
+                "Busca qué ocupa tanto: 'sudo find / -size +1G' muestra los archivos enormes; sin sudo hay carpetas que no puedes leer. No todos sobran.",
+                "El archivo es de root: bórralo con 'sudo rm ${hog.path}' y luego levanta el servicio: 'sudo systemctl restart postgresql'."
             ),
             explanation = hog.explanation,
-            solution = listOf("journalctl -u postgresql", "df -h", "find / -size +1G", "rm ${hog.path}", "systemctl restart postgresql"),
-            setup = { engine ->
-                engine.write(hog.path, hog.content).reportedSize = hogBytes
-                engine.write(dbPath, "PostgreSQL: pedidos y clientes de la tienda\n", "postgres", "600").reportedSize = dbBytes
-                engine.failService("postgresql", ServiceFault("could not write to file: No space left on device") {
+            solution = listOf("journalctl -u postgresql", "df -h", "sudo find / -size +1G", "sudo rm ${hog.path}", "sudo systemctl restart postgresql"),
+            setup = machineAt(alert) {
+                write(hog.path, hog.content).reportedSize = hogBytes
+                write(dbPath, "PostgreSQL: pedidos y clientes de la tienda\n", "postgres", "600").reportedSize = dbBytes
+                // Docker cierra su carpeta a todo el que no sea root
+                listOf("/var/lib/docker", "/var/lib/docker/containers").forEach { fs.findNode(it)?.permissions = octal("710") }
+                failService("postgresql", ServiceFault({ "could not write to file: No space left on device" }) {
                     it.diskPercent() < DISK_ALERT
                 })
             },
@@ -259,7 +319,7 @@ object DailyIncidents {
             "Un script sin permiso de ejecución", "/srv/tienda/start.sh", "#!/bin/bash\nexec node /srv/tienda/server.js\n", "644", "tienda",
             "La tienda no volvió después del despliegue de esta noche. El código nuevo está copiado y completo.",
             "Failed at step EXEC spawning /srv/tienda/start.sh: Permission denied",
-            listOf("chmod 755 /srv/tienda/start.sh"),
+            listOf("sudo chmod 755 /srv/tienda/start.sh"),
             "Al copiar el script se perdió el permiso de ejecución. Sin la 'x', Linux se niega a arrancarlo aunque el contenido sea correcto.",
             isFixed = { it.permissions and octal("111") != 0 },
             damage = ::writableByAll
@@ -267,8 +327,8 @@ object DailyIncidents {
         BadMode(
             "Una clave SSH demasiado abierta", "/etc/ssh/ssh_host_ed25519_key", "-----BEGIN CLAVE DE PRÁCTICA-----\n", "666", "ssh",
             "Nadie del equipo puede entrar al servidor por SSH desde el último mantenimiento. Tú tienes la consola física.",
-            "Permissions 0666 for '/etc/ssh/ssh_host_ed25519_key' are too open; no hostkeys available, exiting",
-            listOf("chmod 600 /etc/ssh/ssh_host_ed25519_key"),
+            "Permissions $MODE for '/etc/ssh/ssh_host_ed25519_key' are too open; no hostkeys available, exiting",
+            listOf("sudo chmod 600 /etc/ssh/ssh_host_ed25519_key"),
             "SSH prefiere no arrancar antes que usar una clave privada que otros pueden leer. Debe ser 600: solo su dueño.",
             isFixed = { it.permissions and octal("077") == 0 && it.permissions and octal("400") != 0 },
             damage = { null }
@@ -277,7 +337,7 @@ object DailyIncidents {
             "Una configuración ilegible", "/etc/tienda/config.env", "DB_HOST=localhost\nDB_NAME=tienda\n", "600", "tienda",
             "La tienda dejó de arrancar justo después de una revisión de seguridad. El programa no ha cambiado.",
             "cannot open /etc/tienda/config.env as user www-data: Permission denied",
-            listOf("chown root:www-data /etc/tienda/config.env", "chmod 640 /etc/tienda/config.env"),
+            listOf("sudo chown root:www-data /etc/tienda/config.env", "sudo chmod 640 /etc/tienda/config.env"),
             "El servicio corre como www-data y no podía leer su configuración. Lo ideal es dar acceso solo a su grupo: root:www-data con 640.",
             isFixed = { file ->
                 val readBit = when {
@@ -296,6 +356,7 @@ object DailyIncidents {
 
     private fun brokenPermissions(date: LocalDate, random: Random): DailyIncident {
         val bad = badModes.random(random)
+        val alert = alertTime(date, random)
         fun file(engine: VirtualLinuxEngine) = engine.fs.findNode(bad.path) as? VirtualFile
         fun fixed(engine: VirtualLinuxEngine) = file(engine)?.let(bad.isFixed) == true
 
@@ -304,20 +365,21 @@ object DailyIncidents {
             kind = IncidentKind.BROKEN_PERMISSIONS,
             title = if (bad.service == "ssh") "Nadie puede entrar" else "La tienda no arranca",
             topic = bad.topic,
-            symptom = "${nightHour(random)} ${bad.symptom}",
+            symptom = "${alert.asAlert()} ${bad.symptom}",
             service = bad.service,
             hints = listOf(
                 "Averigua qué servicio falló con 'systemctl --failed' y lee su registro con 'journalctl -u ${bad.service}'.",
                 "El registro nombra un archivo. Mira sus permisos y su dueño: 'ls -l ${bad.path}'.",
-                "Ejecuta: ${bad.fix.joinToString(" y luego ") { "'$it'" }}. Después, 'systemctl restart ${bad.service}'."
+                "Ejecuta: ${bad.fix.joinToString(" y luego ") { "'$it'" }}. Después, 'sudo systemctl restart ${bad.service}'. Los archivos son de root: sin sudo no podrás cambiarlos."
             ),
             explanation = bad.explanation,
             solution = listOf("systemctl --failed", "journalctl -u ${bad.service}", "ls -l ${bad.path}") +
-                bad.fix + "systemctl restart ${bad.service}",
-            setup = { engine ->
-                engine.write(bad.path, bad.content, mode = bad.mode)
-                engine.logLine("Sep 13 00:05:10 linuxsellq kernel: usb 1-1: reset high-speed USB device")
-                engine.failService(bad.service, ServiceFault(bad.reason, ::fixed))
+                bad.fix + "sudo systemctl restart ${bad.service}",
+            setup = machineAt(alert) {
+                write(bad.path, bad.content, mode = bad.mode)
+                logLine(alert.minusMinutes(20), "kernel: usb 1-1: reset high-speed USB device")
+                // El registro cita los permisos que el archivo tiene en cada intento de arranque
+                failService(bad.service, ServiceFault({ bad.reason.replace(MODE, file(it)?.permissions?.toString(8)?.padStart(4, '0').orEmpty()) }, ::fixed))
             },
             causeFixed = ::fixed,
             collateral = { engine -> listOfNotNull(file(engine)?.let(bad.damage)) }

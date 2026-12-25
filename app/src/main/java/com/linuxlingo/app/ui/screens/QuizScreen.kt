@@ -88,6 +88,7 @@ import com.linuxlingo.app.data.ProgressRepository
 import com.linuxlingo.app.data.Question
 import com.linuxlingo.app.data.QuestionType
 import com.linuxlingo.app.data.TerminalSimulator
+import com.linuxlingo.app.data.plural
 import com.linuxlingo.app.ui.components.IconTile
 import com.linuxlingo.app.ui.components.InteractiveCommandAnatomy
 import com.linuxlingo.app.ui.components.InteractiveHintReveal
@@ -287,7 +288,7 @@ private fun QuizTopBar(
             Icons.Default.Favorite,
             if (isOwnerTokenActive) "∞" else "$hearts",
             RedHeart,
-            if (isOwnerTokenActive) "Vidas infinitas" else "$hearts vidas"
+            if (isOwnerTokenActive) "Vidas infinitas" else plural(hearts, "vida", "vidas")
         )
     }
 }
@@ -527,7 +528,8 @@ private fun QuestionContent(
                                     simulatedOutput.contains("No existe", ignoreCase = true) ||
                                         simulatedOutput.contains("Error", ignoreCase = true) ||
                                         simulatedOutput.contains("no se puede", ignoreCase = true) ||
-                                        simulatedOutput.contains("Permission denied", ignoreCase = true)
+                                        simulatedOutput.contains("Permiso denegado", ignoreCase = true) ||
+                                        simulatedOutput.contains("no permitida", ignoreCase = true)
                                     )
 
                                 Spacer(modifier = Modifier.height(14.dp))

@@ -3,7 +3,6 @@ package com.linuxlingo.app.ui.screens
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,23 +19,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,7 +45,6 @@ import com.linuxlingo.app.data.IncidentRank
 import com.linuxlingo.app.data.IncidentReport
 import com.linuxlingo.app.data.IncidentVitals
 import com.linuxlingo.app.data.ServiceState
-import com.linuxlingo.app.ui.components.IconTile
 import com.linuxlingo.app.ui.components.KeyButton
 import com.linuxlingo.app.ui.components.KeyTone
 import com.linuxlingo.app.ui.components.Panel
@@ -105,43 +97,8 @@ fun DailyIncidentCard(
     }
 }
 
-/** Biblioteca de averías para grabar: la app teclea la solución mientras el autor narra. */
-@Composable
-fun RecordingCard(theme: TerminalThemeType, onRecord: (DailyIncident) -> Unit) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    Panel(Modifier.fillMaxWidth(), color = theme.cardBackground) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile(Icons.Default.Videocam, theme.accentColor)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Grabar una lección", style = MaterialTheme.typography.titleMedium, color = theme.textColor)
-                Text(
-                    "Toca la consola y la app teclea el siguiente comando. Tú solo narras.",
-                    style = MaterialTheme.typography.bodySmall, color = theme.textColor.copy(alpha = 0.7f)
-                )
-            }
-        }
-        if (expanded) {
-            Spacer(Modifier.height(8.dp))
-            DailyIncidents.library.forEach { incident ->
-                Column(Modifier.fillMaxWidth().clickable { onRecord(incident) }.padding(vertical = 10.dp)) {
-                    Text(incident.topic, style = MaterialTheme.typography.bodyLarge, color = theme.textColor)
-                    Text(
-                        "${incident.title} · ${incident.solution.size} pasos",
-                        style = MaterialTheme.typography.bodySmall, color = theme.textColor.copy(alpha = 0.7f)
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        KeyButton(
-            text = if (expanded) "Ocultar lecciones" else "Elegir lección",
-            onClick = { expanded = !expanded },
-            modifier = Modifier.fillMaxWidth(),
-            tone = KeyTone.Neutral
-        )
-    }
-}
+/** Botones de la guardia. Al grabar no hay ninguno. */
+class IncidentControls(val onHint: () -> Unit, val onClose: () -> Unit, val onExit: () -> Unit)
 
 /** Panel en vivo del servidor: cambia con cada comando. */
 @Composable
@@ -151,10 +108,7 @@ fun IncidentMonitor(
     vitals: IncidentVitals,
     compact: Boolean,
     theme: TerminalThemeType,
-    onHint: () -> Unit,
-    onClose: () -> Unit,
-    onExit: () -> Unit,
-    onRetake: (() -> Unit)? = null
+    controls: IncidentControls? = null
 ) {
     Panel(Modifier.fillMaxWidth().padding(8.dp), color = theme.cardBackground, padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,10 +120,7 @@ fun IncidentMonitor(
                 }
                 ServiceLight(service, vitals.service, theme)
             }
-            onRetake?.let {
-                IconButton(onClick = it) { Icon(Icons.Default.Replay, "Repetir toma", tint = theme.textColor) }
-            }
-            TextButton(onClick = onExit) { Text("Salir", color = theme.textColor) }
+            controls?.let { TextButton(onClick = it.onExit) { Text("Salir", color = theme.textColor) } }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -177,11 +128,11 @@ fun IncidentMonitor(
             Gauge("Disco", vitals.disk, DailyIncidents.DISK_ALERT, theme, Modifier.weight(1f))
         }
         // Con el teclado abierto se cede el espacio a la salida de la consola
-        if (!compact && onRetake == null) {
+        if (!compact && controls != null) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = onHint,
+                    onClick = controls.onHint,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = theme.textColor)
                 ) {
@@ -190,7 +141,7 @@ fun IncidentMonitor(
                     Text("Pista", fontSize = 13.sp)
                 }
                 Button(
-                    onClick = onClose,
+                    onClick = controls.onClose,
                     modifier = Modifier.weight(1.5f),
                     colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor, contentColor = theme.onAccent)
                 ) {
@@ -253,7 +204,13 @@ fun IncidentHintDialog(hints: List<String>, used: Int, onNext: () -> Unit, onDis
 }
 
 @Composable
-fun IncidentReportDialog(incident: DailyIncident, report: IncidentReport, xp: Int?, onDismiss: () -> Unit) {
+fun IncidentReportDialog(
+    incident: DailyIncident,
+    report: IncidentReport,
+    isRepeat: Boolean,
+    dayRank: String,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val rankColor = when (report.rank) {
         IncidentRank.S -> LinuxAccent
@@ -274,7 +231,7 @@ fun IncidentReportDialog(incident: DailyIncident, report: IncidentReport, xp: In
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("${report.duration} · ${report.commands} comandos · ${report.hints} pistas", fontSize = 14.sp)
+                Text("${report.duration} · ${report.commandsText} · ${report.hintsText}", fontSize = 14.sp)
                 if (report.collateral.isEmpty()) {
                     Text("Sin daños colaterales", fontSize = 14.sp, color = GreenSuccess)
                 } else {
@@ -286,15 +243,16 @@ fun IncidentReportDialog(incident: DailyIncident, report: IncidentReport, xp: In
                 Spacer(Modifier.height(8.dp))
                 Text("Una forma de resolverlo", fontWeight = FontWeight.SemiBold)
                 Text(incident.solution.joinToString("\n") { "$ $it" }, fontSize = 12.sp, fontFamily = JetBrainsMono)
-                if (xp != null) Text(
-                    if (xp > 0) "+$xp XP" else "Ya habías cobrado el XP de hoy",
+                Text(
+                    if (isRepeat) "Repetición sin XP: tu rango de hoy sigue siendo $dayRank" else "+${report.rank.xp} XP",
                     modifier = Modifier.padding(top = 12.dp),
-                    fontSize = if (xp > 0) 20.sp else 14.sp, fontWeight = FontWeight.Bold, color = GreenSuccess
+                    fontSize = if (isRepeat) 14.sp else 20.sp, fontWeight = FontWeight.Bold, color = GreenSuccess
                 )
             }
         },
         confirmButton = { Button(onClick = onDismiss) { Text("Listo") } },
-        dismissButton = {
+        // Solo se comparte el primer intento: el de una repetición no es el rango del día
+        dismissButton = if (isRepeat) null else ({
             TextButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report.shareText())
                 context.startActivity(Intent.createChooser(send, "Compartir resultado"))
@@ -303,6 +261,6 @@ fun IncidentReportDialog(incident: DailyIncident, report: IncidentReport, xp: In
                 Spacer(Modifier.width(6.dp))
                 Text("Compartir")
             }
-        }
+        })
     )
 }

@@ -1,7 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Clave de creador: vive en local.properties, fuera de Git. Sin ella, el modo creador no existe en la app.
+val ownerToken: String = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
+}.getProperty("owner.token", "").trim()
 
 android {
     namespace = "com.linuxlingo.app"
@@ -13,6 +20,7 @@ android {
         targetSdk = 35
         versionCode = 10
         versionName = "3.2.0"
+        buildConfigField("String", "OWNER_TOKEN", "\"$ownerToken\"")
     }
 
     signingConfigs {
@@ -69,6 +77,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
@@ -105,5 +114,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    // android.jar solo trae org.json vacío para las pruebas locales
+    testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

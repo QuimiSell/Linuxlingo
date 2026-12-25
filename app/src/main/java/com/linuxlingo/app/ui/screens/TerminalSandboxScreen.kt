@@ -1,5 +1,6 @@
 package com.linuxlingo.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,12 +88,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.linuxlingo.app.data.CustomLesson
 import com.linuxlingo.app.data.DailyIncident
 import com.linuxlingo.app.data.DailyIncidents
+import com.linuxlingo.app.data.IncidentAttempt
 import com.linuxlingo.app.data.IncidentReport
 import com.linuxlingo.app.data.ProgressRules
 import com.linuxlingo.app.data.SysAdminMission
 import com.linuxlingo.app.data.SysAdminMissions
+import com.linuxlingo.app.data.TypingSpeed
 import com.linuxlingo.app.data.UserProgress
 import com.linuxlingo.app.ui.components.IconTile
 import com.linuxlingo.app.ui.components.KeyButton
@@ -105,6 +110,7 @@ import com.linuxlingo.app.ui.theme.RedHeart
 import com.linuxlingo.app.ui.theme.TerminalThemeType
 import com.linuxlingo.app.ui.theme.TextSecondary
 import com.linuxlingo.app.ui.util.WindowInfo
+import com.linuxlingo.app.viewmodel.RecordingTake
 import com.linuxlingo.app.viewmodel.TerminalHistoryEntry
 import com.linuxlingo.app.viewmodel.TerminalSession
 import kotlinx.coroutines.delay
@@ -118,6 +124,10 @@ fun TerminalSandboxScreen(
     progress: UserProgress,
     onCompleteMission: (missionId: String, xpReward: Int) -> Unit,
     onCompleteIncident: (IncidentReport) -> Unit,
+    onAttemptChange: (IncidentAttempt) -> Unit,
+    onSaveLesson: (CustomLesson) -> Unit,
+    onDeleteLesson: (String) -> Unit,
+    onTypingSpeedChange: (TypingSpeed) -> Unit,
     windowInfo: WindowInfo,
     modifier: Modifier = Modifier
 ) {
@@ -128,7 +138,8 @@ fun TerminalSandboxScreen(
     val currentTheme = session.theme
     val activeMission = session.activeMission
     val activeIncident = session.activeIncident
-    val recording = activeIncident?.recording == true
+    val activeTake = session.activeTake
+    val recording = activeTake != null
     var isTyping by remember { mutableStateOf(false) }
 
     var inputCommand by remember { mutableStateOf("") }
@@ -164,7 +175,10 @@ fun TerminalSandboxScreen(
 
         val prompt = engine.getPrompt()
         val output = engine.execute(trimmed)
-        activeIncident?.let { it.commands++ }
+        activeIncident?.let {
+            it.commands++
+            if (!it.isRepeat) onAttemptChange(it.attempt)
+        }
 
         if (output == "\u001B[CLEAR]") {
             history.clear()
@@ -174,7 +188,7 @@ fun TerminalSandboxScreen(
                     prompt = prompt,
                     command = trimmed,
                     output = output,
-                    isError = output.contains("orden no encontrada") || output.contains("No existe") || output.contains("Error")
+                    isError = engine.lastCommandFailed || output.contains("orden no encontrada") || output.contains("No existe") || output.contains("Error")
                 )
             )
         }
@@ -192,12 +206,7 @@ fun TerminalSandboxScreen(
 
     fun startMission(mission: SysAdminMission) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        engine.reset()
-        mission.setup(engine)
-        session.activeIncident = null
-        session.activeMission = mission
-        session.selectedTab = TerminalSession.TAB_CONSOLE
-        history.clear()
+        session.startMission(mission)
         history.add(
             TerminalHistoryEntry(
                 prompt = "[incidente]",
@@ -213,14 +222,9 @@ fun TerminalSandboxScreen(
         if (incident.isResolved(engine)) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             val report = active.report(engine)
-            val xp = when {
-                active.recording -> null
-                progress.lastIncidentDate == incident.date.toString() -> 0
-                else -> report.rank.xp
-            }
-            incidentResult = IncidentResult(incident, report, xp)
-            session.activeIncident = null
-            if (!active.recording) onCompleteIncident(report)
+            incidentResult = IncidentResult(incident, report, isRepeat = active.isRepeat)
+            session.forgetAttempt()
+            if (!active.isRepeat) onCompleteIncident(report)
         } else {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             history.add(
@@ -235,23 +239,24 @@ fun TerminalSandboxScreen(
         }
     }
 
-    /** Teclea el siguiente comando de la lección a ritmo humano y lo ejecuta. Al terminar, cierra el incidente. */
+    /** Teclea el siguiente comando de la toma a ritmo humano y lo ejecuta. Tras el último, tocar no hace nada. */
     fun playNextStep() {
-        val active = activeIncident ?: return
+        val take = activeTake ?: return
         if (isTyping) return
-        val command = active.incident.solution.getOrNull(active.nextStep) ?: return closeIncident()
+        val command = take.steps.getOrNull(take.nextStep) ?: return
+        val speed = progress.typingSpeed
         isTyping = true
         scope.launch {
             try {
                 inputCommand = ""
                 for (char in command) {
-                    if (session.activeIncident !== active) return@launch
+                    if (session.activeTake !== take) return@launch
                     inputCommand += char
-                    delay(TYPING_DELAY_MS)
+                    delay(speed.delayAfter(char))
                 }
-                delay(TYPING_DELAY_MS * 6)
-                if (session.activeIncident === active) {
-                    active.nextStep++
+                delay(speed.beforeEnterMs)
+                if (session.activeTake === take) {
+                    take.nextStep++
                     executeCurrentCommand()
                 }
             } finally {
@@ -283,14 +288,33 @@ fun TerminalSandboxScreen(
         }
     }
 
-    ResponsiveContainer(windowInfo = windowInfo, modifier = modifier) {
+    fun startTake(take: RecordingTake) {
+        inputCommand = ""
+        suggestions = emptyList()
+        keyboardController?.hide()
+        session.startTake(take)
+    }
+
+    fun exitTake() {
+        inputCommand = ""
+        session.endTake()
+    }
+
+    if (recording) CleanFrame()
+    BackHandler(enabled = recording) { exitTake() }
+
+    ResponsiveContainer(
+        windowInfo = windowInfo,
+        // Sin barra de estado, la cámara frontal taparía la primera línea
+        modifier = if (recording) modifier.background(currentTheme.background).displayCutoutPadding() else modifier
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(currentTheme.background)
         ) {
             // Al grabar solo quedan el servidor y la consola
-            if (!recording || session.selectedTab == TerminalSession.TAB_MISSIONS) TerminalTopBar(
+            if (!recording) TerminalTopBar(
                 currentTheme = currentTheme,
                 selectedTab = session.selectedTab,
                 onSelectTab = { session.selectedTab = it },
@@ -311,14 +335,25 @@ fun TerminalSandboxScreen(
                 MissionsListScreen(
                     incident = remember(today) { DailyIncidents.forDate(today) },
                     incidentRank = progress.lastIncidentRank.takeIf { progress.lastIncidentDate == today.toString() },
-                    isIncidentActive = activeIncident?.incident?.date == today && !recording,
-                    onRecord = {
-                        inputCommand = ""
-                        session.startIncident(it, recording = true)
-                    },
+                    isIncidentActive = activeIncident?.incident?.date == today,
                     onStartIncident = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        session.startIncident(it)
+                        inputCommand = ""
+                        session.startIncident(it, progress.incidentAttempt, isRepeat = progress.lastIncidentDate == today.toString())
+                        session.activeIncident?.let { active -> if (!active.isRepeat) onAttemptChange(active.attempt) }
+                    },
+                    recordingCard = {
+                        RecordingCard(
+                            theme = currentTheme,
+                            lessons = progress.customLessons,
+                            speed = progress.typingSpeed,
+                            expanded = session.lessonsExpanded,
+                            onExpandedChange = { session.lessonsExpanded = it },
+                            onRecord = { startTake(it) },
+                            onSaveLesson = onSaveLesson,
+                            onDeleteLesson = onDeleteLesson,
+                            onSpeedChange = onTypingSpeedChange
+                        )
                     },
                     missions = SysAdminMissions.allMissions,
                     completedIds = progress.completedMissions,
@@ -349,20 +384,20 @@ fun TerminalSandboxScreen(
                         vitals = vitals,
                         compact = imeBottom > 0,
                         theme = currentTheme,
-                        onHint = { showIncidentHints = true },
-                        onClose = { closeIncident() },
-                        onExit = {
-                            session.activeIncident = null
-                            inputCommand = ""
-                            if (recording) session.selectedTab = TerminalSession.TAB_MISSIONS
-                        },
-                        onRetake = if (recording) {
-                            {
+                        controls = IncidentControls(
+                            onHint = { showIncidentHints = true },
+                            onClose = { closeIncident() },
+                            onExit = {
+                                session.leaveIncident()
                                 inputCommand = ""
-                                session.startIncident(activeIncident.incident, recording = true)
                             }
-                        } else null
+                        )
                     )
+                }
+
+                activeTake?.incident?.let { incident ->
+                    val vitals = remember(activeTake, activeTake.nextStep, history.size) { incident.vitals(engine) }
+                    IncidentMonitor(incident.title, incident.service, vitals, compact = false, theme = currentTheme)
                 }
 
                 // Terminal Output Area (Tap to dismiss keyboard)
@@ -386,8 +421,16 @@ fun TerminalSandboxScreen(
                     }
                 }
 
+                if (recording) TakePrompt(
+                    command = inputCommand,
+                    theme = currentTheme,
+                    onTap = { playNextStep() },
+                    onRetake = { activeTake?.let { startTake(it.again()) } },
+                    onExit = { exitTake() }
+                )
+
                 // Bottom Input & Controls Container with IME Padding
-                Column(
+                if (!recording) Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(currentTheme.cardBackground)
@@ -438,7 +481,7 @@ fun TerminalSandboxScreen(
                     }
 
                     // Hacker Quick Action Toolbar
-                    if (!recording) HackerToolbar(
+                    HackerToolbar(
                         theme = currentTheme,
                         onInsert = { text ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -495,10 +538,10 @@ fun TerminalSandboxScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Text(
-                            text = if (recording) "$" else engine.getPrompt(),
+                            text = engine.getPrompt(),
                             color = currentTheme.promptColor,
                             fontFamily = JetBrainsMono,
-                            fontSize = if (recording) 18.sp else 14.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -512,7 +555,7 @@ fun TerminalSandboxScreen(
                             textStyle = TextStyle(
                                 color = currentTheme.textColor,
                                 fontFamily = JetBrainsMono,
-                                fontSize = if (recording) 18.sp else 14.sp
+                                fontSize = 14.sp
                             ),
                             cursorBrush = SolidColor(currentTheme.accentColor),
                             singleLine = true,
@@ -630,13 +673,16 @@ fun TerminalSandboxScreen(
         IncidentHintDialog(
             hints = activeIncident.incident.hints,
             used = activeIncident.hintsUsed,
-            onNext = { activeIncident.hintsUsed++ },
+            onNext = {
+                activeIncident.hintsUsed++
+                if (!activeIncident.isRepeat) onAttemptChange(activeIncident.attempt)
+            },
             onDismiss = { showIncidentHints = false }
         )
     }
 
     incidentResult?.let { result ->
-        IncidentReportDialog(result.incident, result.report, result.xp) {
+        IncidentReportDialog(result.incident, result.report, result.isRepeat, progress.lastIncidentRank) {
             incidentResult = null
             session.selectedTab = TerminalSession.TAB_MISSIONS
         }
@@ -907,9 +953,8 @@ private fun ToolbarKey(label: String, color: Color, onClick: () -> Unit) {
     }
 }
 
-private data class IncidentResult(val incident: DailyIncident, val report: IncidentReport, val xp: Int?)
+private data class IncidentResult(val incident: DailyIncident, val report: IncidentReport, val isRepeat: Boolean)
 
-private const val TYPING_DELAY_MS = 55L
 private const val RECORDING_SCALE = 1.35f
 
 @Composable
@@ -918,7 +963,7 @@ private fun MissionsListScreen(
     incidentRank: String?,
     isIncidentActive: Boolean,
     onStartIncident: (DailyIncident) -> Unit,
-    onRecord: (DailyIncident) -> Unit,
+    recordingCard: @Composable () -> Unit,
     missions: List<SysAdminMission>,
     completedIds: Set<String>,
     activeMission: SysAdminMission?,
@@ -941,7 +986,7 @@ private fun MissionsListScreen(
                 onResume = onResumeMission
             )
         }
-        item(key = "recording") { RecordingCard(currentTheme, onRecord) }
+        item(key = "recording") { recordingCard() }
         item {
             Text(
                 "Un servidor falla y te toca a ti. Investiga con la terminal, arréglalo y verifica.",

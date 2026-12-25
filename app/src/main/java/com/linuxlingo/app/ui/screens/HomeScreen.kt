@@ -91,6 +91,7 @@ import com.linuxlingo.app.data.LessonType
 import com.linuxlingo.app.data.ProgressRepository
 import com.linuxlingo.app.data.SysAdminMissions
 import com.linuxlingo.app.data.UserProgress
+import com.linuxlingo.app.data.plural
 import com.linuxlingo.app.ui.components.IconTile
 import com.linuxlingo.app.ui.components.KeyButton
 import com.linuxlingo.app.ui.components.KeyTone
@@ -339,7 +340,7 @@ private fun StatsBar(progress: UserProgress, heartCountdownMs: Long, horizontalP
         Stat(
             Icons.Default.LocalFireDepartment, "${progress.activeStreak}",
             if (progress.activeStreak > 0) OrangeStreak else LockedGray,
-            "Racha de ${progress.activeStreak} días"
+            "Racha de ${plural(progress.activeStreak, "día", "días")}"
         )
         Stat(Icons.Default.Bolt, "${progress.xp}", BlueXp, "${progress.xp} puntos de experiencia")
         Stat(

@@ -1,13 +1,11 @@
 package com.linuxlingo.app.data
 
-import android.content.Context
-import com.linuxlingo.app.security.AppSecurity
+import android.content.SharedPreferences
 import org.json.JSONObject
 
 object ProgressBackup {
 
-    fun exportToJson(context: Context): String {
-        val prefs = AppSecurity.createEncryptedPreferences(context)
+    fun exportToJson(prefs: SharedPreferences): String {
         val json = JSONObject()
         json.put("version", 1)
         json.put("exportedAt", System.currentTimeMillis())
@@ -44,14 +42,15 @@ object ProgressBackup {
         json.put("lastIncidentRank", prefs.getString("last_incident_rank", "") ?: "")
         json.put("incidentsSolved", prefs.getInt("incidents_solved", 0))
 
+        json.put("customLessons", CustomLessons.toJson(CustomLessons.load(prefs)))
+
         return json.toString(2)
     }
 
-    fun importFromJson(context: Context, jsonString: String): Boolean {
+    fun importFromJson(prefs: SharedPreferences, jsonString: String): Boolean {
         return try {
             val json = JSONObject(jsonString)
             if (!json.has("xp")) return false
-            val prefs = AppSecurity.createEncryptedPreferences(context)
             val editor = prefs.edit()
             editor.putInt("xp", json.optInt("xp", 0))
             editor.putInt("level", json.optInt("level", 1))
@@ -84,6 +83,11 @@ object ProgressBackup {
                 editor.putStringSet("completed_missions", jsonArrayToSet(json.optJSONArray("completedMissions")))
             }
             editor.apply()
+            // Se suman a las que ya haya: importar una copia nunca borra una lección escrita después.
+            // Los respaldos antiguos no traen ninguna
+            json.optJSONArray("customLessons")?.let { array ->
+                CustomLessons.store(prefs, CustomLessons.merge(CustomLessons.load(prefs), CustomLessons.fromJson(array)))
+            }
             true
         } catch (_: Exception) {
             false

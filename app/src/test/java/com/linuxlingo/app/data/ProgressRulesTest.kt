@@ -36,6 +36,11 @@ class ProgressRulesTest {
     }
 
     @Test
+    fun emptyOrOrdinaryNamesAreNeverTheOwner() {
+        listOf("", "   ", "Linux Learner").forEach { assertFalse(ProgressRepository.isOwner(it)) }
+    }
+
+    @Test
     fun dailyXpFromAnotherDayDoesNotCountToday() {
         assertEquals(40, ProgressRules.dailyXp(40, "2026-03-01", today))
         assertEquals(0, ProgressRules.dailyXp(40, "2026-02-28", today))
@@ -56,7 +61,7 @@ class ProgressRulesTest {
         val engine = VirtualLinuxEngine()
         mission.setup(engine)
         assertFalse(mission.isResolved(engine))
-        engine.execute("echo '' > /var/log/crash_dump.log")
+        engine.execute("echo '' | sudo tee /var/log/crash_dump.log")
         assertTrue(mission.isResolved(engine))
     }
 }

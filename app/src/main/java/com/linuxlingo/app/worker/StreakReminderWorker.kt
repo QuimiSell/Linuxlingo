@@ -17,6 +17,7 @@ import com.linuxlingo.app.MainActivity
 import com.linuxlingo.app.R
 import com.linuxlingo.app.data.ProgressRepository
 import com.linuxlingo.app.data.ProgressRules
+import com.linuxlingo.app.data.plural
 import com.linuxlingo.app.security.AppSecurity
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -59,9 +60,9 @@ class StreakReminderWorker(
             .setContentTitle("Tu racha está en riesgo")
             .setContentText(
                 if (dailyXp > 0) {
-                    "Te faltan $remaining XP para la meta diaria. Racha actual: $streak días."
+                    "Te faltan $remaining XP para la meta diaria. Racha actual: ${plural(streak, "día", "días")}."
                 } else {
-                    "Practica hoy para mantener tu racha de $streak días."
+                    "Practica hoy para mantener tu racha de ${plural(streak, "día", "días")}."
                 }
             )
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

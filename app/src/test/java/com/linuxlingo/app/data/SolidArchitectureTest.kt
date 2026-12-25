@@ -1,5 +1,6 @@
 package com.linuxlingo.app.data
 
+import com.linuxlingo.app.BuildConfig
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,7 +25,7 @@ class SolidArchitectureTest {
     @Test
     fun testProgressionPolicyCreatorTokenGodMode() {
         val creator = UserProgress(
-            username = "ClaveDeCreador",
+            username = BuildConfig.OWNER_TOKEN,
             devUnlockAllLessons = true,
             devUnlockAllLevels = true
         )

@@ -58,10 +58,10 @@ class VirtualLinuxEngineTest {
 
         // Kill unkillable protected process fails gracefully
         val killInit = engine.execute("kill -9 1")
-        assertTrue(killInit.contains("Operation not permitted"))
+        assertTrue(killInit.contains("Operación no permitida"))
 
         // Kill allowed process
-        val killNginx = engine.execute("kill -9 620")
+        val killNginx = engine.execute("sudo kill -9 620")
         assertEquals("", killNginx)
         val afterKill = engine.execute("ps aux")
         assertFalse(afterKill.contains("nginx: master process"))

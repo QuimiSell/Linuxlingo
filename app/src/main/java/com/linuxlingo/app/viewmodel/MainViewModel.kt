@@ -8,6 +8,8 @@ import com.linuxlingo.app.data.CommandValidator
 import com.linuxlingo.app.data.CourseData
 import com.linuxlingo.app.data.Lesson
 import com.linuxlingo.app.data.LessonType
+import com.linuxlingo.app.data.CustomLesson
+import com.linuxlingo.app.data.IncidentAttempt
 import com.linuxlingo.app.data.IncidentReport
 import com.linuxlingo.app.data.InteractiveLessonEngine
 import com.linuxlingo.app.data.ProgressRepository
@@ -16,6 +18,7 @@ import com.linuxlingo.app.data.Question
 import com.linuxlingo.app.data.QuestionType
 import com.linuxlingo.app.data.ReviewRepository
 import com.linuxlingo.app.data.TerminalSimulator
+import com.linuxlingo.app.data.TypingSpeed
 import com.linuxlingo.app.data.IProgressRepository
 import com.linuxlingo.app.data.IReviewRepository
 import com.linuxlingo.app.data.IAnswerEvaluator
@@ -454,6 +457,22 @@ class MainViewModel @JvmOverloads constructor(
         }
     }
 
+    fun saveIncidentAttempt(attempt: IncidentAttempt) {
+        viewModelScope.launch { repository.saveIncidentAttempt(attempt) }
+    }
+
+    fun saveCustomLesson(lesson: CustomLesson) {
+        viewModelScope.launch { repository.saveCustomLesson(lesson) }
+    }
+
+    fun deleteCustomLesson(id: String) {
+        viewModelScope.launch { repository.deleteCustomLesson(id) }
+    }
+
+    fun setTypingSpeed(speed: TypingSpeed) {
+        viewModelScope.launch { repository.setTypingSpeed(speed) }
+    }
+
     fun completeDailyIncident(report: IncidentReport) {
         viewModelScope.launch {
             repository.completeDailyIncident(report.date.toString(), report.rank)
@@ -466,6 +485,7 @@ class MainViewModel @JvmOverloads constructor(
             reviewRepository.clearCache()
             refreshReviewDueCount()
             _lastActiveLessonId.value = null
+            terminalSession.forgetAttempt()
             terminalSession.reset()
         }
     }

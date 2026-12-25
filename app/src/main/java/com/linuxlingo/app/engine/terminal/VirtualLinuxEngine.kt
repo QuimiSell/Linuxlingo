@@ -1,11 +1,13 @@
 package com.linuxlingo.app.engine.terminal
 
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Servicio caído: [reason] aparece en su registro y solo vuelve a arrancar cuando [isFixed] se cumple. */
-class ServiceFault(val reason: String, val isFixed: (VirtualLinuxEngine) -> Boolean)
+class ServiceFault(val reason: (VirtualLinuxEngine) -> String, val isFixed: (VirtualLinuxEngine) -> Boolean)
 
 class VirtualLinuxEngine(
     val fs: VirtualFileSystem = VirtualFileSystem(),
@@ -14,29 +16,75 @@ class VirtualLinuxEngine(
 
     private var cwd: VirtualDirectory = fs.findNode("/home/usuario") as? VirtualDirectory ?: fs.root
     private var previousCwd: VirtualDirectory = cwd
-    private var currentUser: String = "usuario"
-    private val envVars = mutableMapOf(
-        "USER" to "usuario",
-        "HOME" to "/home/usuario",
-        "SHELL" to "/bin/bash",
-        "TERM" to "xterm-256color",
-        "LANG" to "es_ES.UTF-8",
-        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    )
+    private val currentUser: String = "usuario"
+
+    /** Identidad del comando en curso: 'sudo' la cambia solo mientras dura ese comando. */
+    private var user: String = currentUser
+    private val stderr = StringBuilder()
+    private var failed = false
+
+    /** El último comando falló sin producir ningún resultado: la consola lo pinta como error. */
+    var lastCommandFailed = false
+        private set
+
+    /** El último comando chocó con un permiso que le faltaba. */
+    var lackedPrivileges = false
+        private set
+
+    /** Hora simulada al encender la máquina; null usa la hora real. */
+    private var startedAt: LocalDateTime? = null
+    private var realStart: LocalDateTime = LocalDateTime.now()
+    private val envVars = DEFAULT_ENV.toMutableMap()
     private val commandHistory = mutableListOf<String>()
     private val serviceFaults = mutableMapOf<String, ServiceFault>()
+    private val stoppedServices = mutableSetOf<String>()
+    /** Último cambio de estado de cada servicio; los demás siguen como al encender. */
+    private val serviceSince = mutableMapOf<String, LocalDateTime>()
+    private val journal = mutableListOf<JournalLine>()
 
-    fun failService(service: String, fault: ServiceFault) {
-        serviceFaults[service] = fault
+    private class JournalLine(val time: LocalDateTime, val service: String, val text: String)
+
+    init {
+        fs.clock = ::now
+        processTable.reset(bootTime(), now())
     }
 
-    fun isServiceUp(service: String): Boolean = service !in serviceFaults
+    /** Hora de la máquina: avanza con el reloj real desde la hora en que se encendió. */
+    fun now(): LocalDateTime =
+        startedAt?.plus(Duration.between(realStart, LocalDateTime.now())) ?: LocalDateTime.now()
 
+    /** La máquina se encendió ayer a las ocho. */
+    private fun bootTime(): LocalDateTime = (startedAt ?: realStart).toLocalDate().minusDays(1).atTime(8, 0)
+
+    /** El servicio cayó hace [minutesAgo] minutos. */
+    fun failService(service: String, fault: ServiceFault, minutesAgo: Long = 12) {
+        serviceFaults[service] = fault
+        processesOf(service).forEach { processTable.remove(it.pid) }
+        logFailedStart(service, fault, now().minusMinutes(minutesAgo))
+    }
+
+    private fun logFailedStart(service: String, fault: ServiceFault, time: LocalDateTime) {
+        serviceSince[service] = time
+        journal += JournalLine(time.minusSeconds(1), service, "systemd[1]: Starting $service.service...")
+        journal += JournalLine(time, service, "$service[4127]: ${fault.reason(this)}")
+        journal += JournalLine(time, service, "systemd[1]: $service.service: Failed with result 'exit-code'.")
+    }
+
+    fun isServiceUp(service: String): Boolean = service !in serviceFaults && service !in stoppedServices &&
+        MAIN_PROCESS[service].let { it == null || processesOf(service).any { p -> p.pid == it.pid } }
+
+    private fun processesOf(service: String): List<VirtualProcess> {
+        val program = MAIN_PROCESS[service]?.program ?: return emptyList()
+        return processTable.getAll().filter { it.program == program }
+    }
     fun cpuPercent(): Int = (processTable.getAll().sumOf { it.cpu } + 2).toInt().coerceIn(0, 100)
 
     fun diskPercent(): Int = (diskUsedGb() * 100 / DISK_TOTAL_GB + 2).toInt().coerceAtMost(100)
 
     private fun diskUsedGb(): Long = DISK_BASE_GB + fs.simulatedBytes() / BYTES_PER_GB
+
+    private fun diskFreeBytes(): Long =
+        ((DISK_TOTAL_GB - DISK_BASE_GB - 2) * BYTES_PER_GB - fs.simulatedBytes()).coerceAtLeast(0)
 
     fun getCurrentPath(): String = fs.pathToNode(cwd)
 
@@ -49,27 +97,37 @@ class VirtualLinuxEngine(
             path.startsWith("/home/usuario/") -> "~" + path.removePrefix("/home/usuario")
             else -> path
         }
-        val symbol = if (currentUser == "root") "#" else "$"
-        return "$currentUser@linuxsellq:$displayPath$symbol"
+        return "$currentUser@linuxsellq:$displayPath$"
     }
 
     fun getHistory(): List<String> = commandHistory.toList()
 
-    fun reset() {
-        fs.setupStandardHierarchy()
-        processTable.reset()
+    /** Máquina recién encendida. [startAt] fija la hora simulada; sin ella sigue la real. */
+    fun reset(startAt: LocalDateTime? = null) {
+        startedAt = startAt
+        realStart = LocalDateTime.now()
+        fs.setupStandardHierarchy(now())
+        processTable.reset(bootTime(), now())
         cwd = fs.findNode("/home/usuario") as? VirtualDirectory ?: fs.root
         previousCwd = cwd
-        currentUser = "usuario"
         commandHistory.clear()
         serviceFaults.clear()
+        stoppedServices.clear()
+        serviceSince.clear()
+        journal.clear()
+        envVars.clear()
+        envVars.putAll(DEFAULT_ENV)
+        aliases.clear()
+        aliases.putAll(DEFAULT_ALIASES)
     }
 
     /**
      * Executes a command line (or multi-line snippet), supporting comments '#', '&&',
-     * stderr suppression '2>/dev/null', pipes '|', and redirection '>' or '>>'.
+     * pipes '|', and redirections '<', '>', '>>', '2>' and '2>&1'.
      */
     fun execute(commandLine: String): String {
+        lastCommandFailed = false
+        lackedPrivileges = false
         val trimmed = commandLine.trim()
         if (trimmed.isEmpty()) return ""
 
@@ -129,7 +187,7 @@ class VirtualLinuxEngine(
             for (sub in subCommands) {
                 val res = executeSingleStatement(sub)
                 if (res.isNotBlank()) outputs.add(res)
-                if (res.startsWith("bash:") || res.contains("No existe") || res.contains("Error:")) break
+                if (failed || res.contains("Error:")) break
             }
             return outputs.joinToString("\n")
         }
@@ -137,54 +195,239 @@ class VirtualLinuxEngine(
         return executeSingleStatement(line)
     }
 
+    /** Los errores van aparte de la salida: ni atraviesan las tuberías ni acaban en los archivos redirigidos. */
     private fun executeSingleStatement(statement: String): String {
-        var working = statement.trim()
-        val suppressStderr = working.contains("2>/dev/null") || working.contains("2> /dev/null")
-        working = working
-            .replace("2>/dev/null", "")
-            .replace("2> /dev/null", "")
-            .replace("2>&1", "")
-            .trim()
+        stderr.clear()
+        failed = false
+        val stdout = executePiped(statement.trim())
+        lastCommandFailed = failed && stdout.isBlank()
+        return listOf(stderr.toString(), stdout).filter { it.isNotEmpty() }.joinToString("\n")
+    }
 
-        if (working.isEmpty()) return ""
-
-        // Check for stdout redirection: > or >> (ignoring stderr 2> already stripped)
-        val appendRedirect = working.contains(">>")
-        val overwriteRedirect = !appendRedirect && working.contains(">")
-
-        val result = if (appendRedirect || overwriteRedirect) {
-            val delimiter = if (appendRedirect) ">>" else ">"
-            val parts = working.split(delimiter, limit = 2)
-            val commandToRun = parts[0].trim()
-            val targetFilePath = parts[1].trim().removeSurrounding("\"").removeSurrounding("'")
-
-            val output = executePiped(commandToRun)
-            if (targetFilePath == "/dev/null") {
-                ""
-            } else {
-                handleFileRedirection(targetFilePath, output, append = appendRedirect)
-            }
-        } else {
-            executePiped(working)
+    private fun executePiped(pipeLine: String): String =
+        splitByPipe(pipeLine).fold("") { input, segment ->
+            runWithRedirections(expandEnvironmentVariables(segment.trim()), input)
         }
 
-        return if (suppressStderr && (result.contains("Permission denied") || result.contains("No existe") || result.startsWith("bash:"))) {
-            ""
-        } else {
-            result
+    /** [fd]: '0' entrada, '1' salida, '2' errores, '&' salida y errores. */
+    private class Redirection(val fd: Char, val append: Boolean, val target: String)
+
+    /** Separa el comando de sus redirecciones, sin tocar los '>' que van entre comillas. */
+    private fun splitRedirections(segment: String): Pair<String, List<Redirection>> {
+        if ('>' !in segment && '<' !in segment) return segment to emptyList()
+        val command = StringBuilder()
+        val redirections = mutableListOf<Redirection>()
+        var quote: Char? = null
+        var i = 0
+        while (i < segment.length) {
+            val c = segment[i]
+            // '<<' y '<<<' no son archivos: se dejan en el comando
+            if (quote == null && segment.startsWith("<<", i)) {
+                val run = segment.drop(i).takeWhile { it == '<' }
+                command.append(run)
+                i += run.length
+                continue
+            }
+            val startsHere = c == '>' || c == '<' || i == 0 || segment[i - 1].isWhitespace()
+            val match = if (quote == null && startsHere) REDIRECTION.matchAt(segment, i) else null
+            if (match != null) {
+                val (fd, operator, target) = match.destructured
+                redirections += Redirection(
+                    fd = fd.firstOrNull() ?: if (operator == "<") '0' else '1',
+                    append = operator == ">>",
+                    target = target.removeSurrounding("\"").removeSurrounding("'")
+                )
+                i = match.range.last + 1
+                continue
+            }
+            when (quote) {
+                null -> if (c == '"' || c == '\'') quote = c
+                c -> quote = null
+                else -> Unit
+            }
+            command.append(c)
+            i++
+        }
+        return command.toString().trim() to redirections
+    }
+
+    /**
+     * La shell abre los archivos antes de ejecutar el comando y con la identidad del usuario:
+     * por eso 'sudo echo x > /etc/hosts' falla aunque lleve sudo.
+     */
+    private fun runWithRedirections(segment: String, stdIn: String): String {
+        val (command, redirections) = splitRedirections(segment)
+        failed = false
+        var input = stdIn
+        var output: VirtualFile? = null
+        var errors: VirtualFile? = null
+        var errorsToOutput = false
+        for (redirection in redirections) {
+            val target = redirection.target
+            when {
+                target.isEmpty() -> return err("bash: error de sintaxis cerca del elemento inesperado 'newline'")
+                target == "&1" -> { errors = output; errorsToOutput = output == null }
+                target == "&2" -> Unit
+                redirection.fd == '0' -> input = openForReading("bash", target)?.content ?: return ""
+                else -> {
+                    val file = openForWriting("bash", target, redirection.append) ?: return ""
+                    if (redirection.fd != '2') output = file
+                    if (redirection.fd != '1') { errors = file; errorsToOutput = false }
+                }
+            }
+        }
+        if (command.isEmpty()) return ""
+
+        val earlierErrors = stderr.toString()
+        stderr.clear()
+        var stdout = executeSingleCommand(command, input)
+        val newErrors = stderr.toString()
+        stderr.clear()
+        stderr.append(earlierErrors)
+        when {
+            newErrors.isEmpty() -> Unit
+            errors != null -> appendTo(errors, newErrors)
+            errorsToOutput -> stdout = listOf(newErrors, stdout).filter { it.isNotEmpty() }.joinToString("\n")
+            else -> addError(newErrors)
+        }
+        if (output == null) return stdout
+        appendTo(output, stdout)
+        return ""
+    }
+
+    private fun addError(message: String) {
+        if (stderr.isNotEmpty()) stderr.append('\n')
+        stderr.append(message)
+    }
+
+    /** Escribe en la salida de errores. Devuelve la salida normal vacía para poder terminar con 'return err(...)'. */
+    private fun err(message: String): String {
+        failed = true
+        addError(message)
+        return ""
+    }
+
+    private fun denied(message: String): String {
+        lackedPrivileges = true
+        return err(message)
+    }
+
+    // ---------- Usuarios y permisos ----------
+
+    private fun accountLines(path: String): List<List<String>> =
+        (fs.findNode(path) as? VirtualFile)?.content.orEmpty().lines().filter { ':' in it }.map { it.split(":") }
+
+    private fun findUser(nameOrId: String): List<String>? =
+        accountLines("/etc/passwd").find { it[0] == nameOrId || it.getOrNull(2) == nameOrId }
+
+    private fun findGroup(nameOrId: String): List<String>? =
+        accountLines("/etc/group").find { it[0] == nameOrId || it.getOrNull(2) == nameOrId }
+
+    private fun primaryGroup(name: String): String =
+        findUser(name)?.getOrNull(3)?.let(::findGroup)?.get(0) ?: name
+
+    /** El grupo principal primero, como en 'id' y 'groups'. */
+    private fun groupsOf(name: String): List<String> =
+        listOf(primaryGroup(name)) + accountLines("/etc/group").filter { name in it.getOrNull(3).orEmpty().split(",") }.map { it[0] }
+
+    /** root pasa siempre; el resto usa el primer trío que le toque: dueño, grupo u otros. */
+    private fun canAccess(node: VirtualNode, bits: Int): Boolean {
+        if (user == "root") return true
+        val shift = when {
+            node.owner == user -> 6
+            node.group in groupsOf(user) -> 3
+            else -> 0
+        }
+        return (node.permissions shr shift) and bits == bits
+    }
+
+    private var pathError = NOT_FOUND
+
+    /** Busca una ruta con los permisos del usuario. Si falla, [pathError] dice por qué. */
+    private fun locate(path: String): VirtualNode? {
+        // Escribir en /dev/null descarta y leerlo no da nada: basta un archivo suelto que nadie guarda
+        if (path == "/dev/null") return VirtualFile("null", "", 0x1B6, "root", "root")
+        pathError = NOT_FOUND
+        return fs.findNode(path, cwd) { directory ->
+            canAccess(directory, EXECUTE).also { if (!it) pathError = DENIED }
         }
     }
 
-    private fun executePiped(pipeLine: String): String {
-        // Split by pipe '|', but be careful about pipes inside quotes
-        val segments = splitByPipe(pipeLine)
-        var currentInput = ""
+    private fun parentPath(path: String): String =
+        path.trimEnd('/').let { if ('/' in it) it.substringBeforeLast('/').ifEmpty { "/" } else "." }
 
-        for (segment in segments) {
-            val cleanSegment = expandEnvironmentVariables(segment.trim())
-            currentInput = executeSingleCommand(cleanSegment, stdIn = currentInput)
+    private fun baseName(path: String): String = path.trimEnd('/').substringAfterLast('/')
+
+    /** Error de una ruta que [locate] no encontró. */
+    private fun pathFailure(message: String): String = if (pathError == DENIED) denied(message) else err(message)
+
+    private fun openForReading(cmd: String, path: String, describe: (String) -> String = { "$cmd: $path: $it" }): VirtualFile? {
+        val node = locate(path)
+        when {
+            node == null -> pathFailure(describe(pathError))
+            node !is VirtualFile -> err(describe("Es un directorio"))
+            !canAccess(node, READ) -> denied(describe(DENIED))
+            else -> return node
         }
-        return currentInput
+        return null
+    }
+
+    /** Abre o crea un archivo; sin [append] lo vacía. */
+    private fun openForWriting(cmd: String, path: String, append: Boolean): VirtualFile? {
+        val node = locate(path)
+        if (node == null) {
+            if (pathError == DENIED) denied("$cmd: $path: $DENIED") else return createFile(path) { "$cmd: $path: $it" }
+            return null
+        }
+        when {
+            node !is VirtualFile -> err("$cmd: $path: Es un directorio")
+            !canAccess(node, WRITE) -> denied("$cmd: $path: $DENIED")
+            else -> {
+                if (!append) node.content = ""
+                node.modifiedAt = now()
+                return node
+            }
+        }
+        return null
+    }
+
+    private fun createFile(path: String, describe: (String) -> String): VirtualFile? {
+        val parent = locate(parentPath(path))
+        when {
+            parent == null -> pathFailure(describe(pathError))
+            parent !is VirtualDirectory -> err(describe("No es un directorio"))
+            !canAccess(parent, WRITE or EXECUTE) -> denied(describe(DENIED))
+            else -> return fs.touch(parent, baseName(path), owner = user, group = primaryGroup(user))
+        }
+        return null
+    }
+
+    private fun appendTo(file: VirtualFile, text: String) {
+        if (text.isEmpty()) return
+        file.append(if (text.endsWith("\n")) text else text + "\n")
+        file.modifiedAt = now()
+    }
+
+    /** Borrar o mover depende del directorio, no del archivo. En uno con el bit 't' solo pueden su dueño y el del archivo. */
+    private fun removalProblem(node: VirtualNode): String? {
+        val parent = fs.getParent(node) ?: return DENIED
+        return when {
+            !canAccess(parent, WRITE or EXECUTE) -> DENIED
+            parent.permissions and VirtualNode.STICKY != 0 && user != "root" && node.owner != user && parent.owner != user -> NOT_PERMITTED
+            else -> null
+        }
+    }
+
+    /** Aplica [action] a [node] y, si es recursivo, a todo lo que contiene. */
+    private fun walk(cmd: String, node: VirtualNode, path: String, recursive: Boolean, action: (VirtualNode, String) -> Unit) {
+        val readable = canAccess(node, READ or EXECUTE)
+        action(node, path)
+        if (!recursive || node !is VirtualDirectory) return
+        if (!readable) {
+            denied("$cmd: no se puede leer el directorio '$path': $DENIED")
+            return
+        }
+        node.children.values.toList().forEach { walk(cmd, it, "${path.trimEnd('/')}/${it.name}", true, action) }
     }
 
     /** Big O Optimization: O(1) early exit if no pipe character exists */
@@ -220,18 +463,37 @@ class VirtualLinuxEngine(
     private fun executeSingleCommand(commandStr: String, stdIn: String = ""): String {
         val tokens = parseArgs(commandStr)
         if (tokens.isEmpty()) return stdIn
+        return if (tokens[0].lowercase() == "sudo") execSudo(tokens.drop(1), stdIn)
+        else dispatch(tokens[0].lowercase(), tokens.drop(1), stdIn)
+    }
 
-        var cmd = tokens[0].lowercase()
-        var args = tokens.drop(1)
-
-        // Handle sudo
-        if (cmd == "sudo") {
-            if (args.isEmpty()) return "usage: sudo command"
-            cmd = args[0].lowercase()
-            args = args.drop(1)
-            // Sudo temporarily elevates or runs as root
+    /** 'sudo' eleva únicamente el comando que lo sigue. */
+    private fun execSudo(args: List<String>, stdIn: String): String {
+        var command = args
+        var target = "root"
+        if (args.firstOrNull() == "-u" && args.size > 1) {
+            target = args[1]
+            command = args.drop(2)
+            if (findUser(target) == null) return err("sudo: usuario desconocido: $target")
         }
+        val name = command.firstOrNull()?.lowercase() ?: return err("usage: sudo command")
+        return when {
+            name == "-l" -> "El usuario $currentUser puede ejecutar los siguientes comandos en linuxsellq:\n    (ALL : ALL) ALL"
+            name.startsWith("-") || name == "su" -> err("bash: sudo: este simulador solo admite 'sudo [-u usuario] <comando>'")
+            name in SHELL_ONLY -> err("sudo: $name: orden no encontrada")
+            else -> {
+                val previous = user
+                user = target
+                try {
+                    dispatch(name, command.drop(1), stdIn, notFoundPrefix = "sudo")
+                } finally {
+                    user = previous
+                }
+            }
+        }
+    }
 
+    private fun dispatch(cmd: String, args: List<String>, stdIn: String, notFoundPrefix: String = "bash"): String {
         return when (cmd) {
             "ls" -> execLs(args)
             "cd" -> execCd(args)
@@ -248,19 +510,16 @@ class VirtualLinuxEngine(
             "rm" -> execRm(args)
             "tac" -> execTac(args, stdIn)
             "chmod" -> execChmod(args)
-            "chown" -> execChown(args)
+            "chown", "chgrp" -> execChown(cmd, args)
             "ps" -> execPs(args)
             "top", "htop" -> execTop()
             "kill" -> execKill(args)
-            "clavedecreador" -> {
-                "👑 [ACCESO DE CREADOR RECONOCIDO]\n¡Bienvenido, Dueño del Sistema!\nConfigura tu clave en tu Perfil para activar tu insignia y Vidas Infinitas (∞)."
-            }
-            "whoami" -> currentUser
-            "id" -> if (currentUser == "root") "uid=0(root) gid=0(root) groups=0(root)" else "uid=1000(usuario) gid=1000(usuario) groups=1000(usuario),27(sudo)"
+            "whoami" -> user
+            "id" -> execId(args)
             "uname" -> execUname(args)
             "df" -> execDf(args)
             "free" -> execFree(args)
-            "date" -> SimpleDateFormat("EEE MMM dd HH:mm:ss z yyyy", Locale.US).format(Date())
+            "date" -> zoned(now(), "EEE MMM dd HH:mm:ss z yyyy")
             "hostname" -> "linuxsellq"
             "history" -> execHistory()
             "man" -> execMan(args)
@@ -304,18 +563,22 @@ class VirtualLinuxEngine(
             "ssh" -> execSsh(args)
             "scp" -> execScp(args)
             "alias" -> execAlias(args)
-            "unalias" -> "Alias eliminado de la sesión actual."
-            "source", "." -> "✓ Configuración recargada desde ${args.firstOrNull() ?: "~/.bashrc"}."
+            "unalias" -> {
+                args.forEach { aliases.remove(it) }
+                ""
+            }
+            "source", "." -> ""
             "gzip" -> execGzip(args, decompress = false)
             "gunzip" -> execGzip(args, decompress = true)
             "zip" -> execZip(args, extract = false)
             "unzip" -> execZip(args, extract = true)
             "stat" -> execStat(args)
             "file" -> execFile(args)
-            "chgrp" -> "✓ Grupo propietario actualizado correctamente."
-            "groups" -> "usuario sudo adm www-data docker"
+            "groups" -> args.firstOrNull()?.let { name ->
+                if (findUser(name) == null) err("groups: '$name': no existe ese usuario") else "$name : ${groupsOf(name).joinToString(" ")}"
+            } ?: groupsOf(user).joinToString(" ")
             "traceroute", "tracepath" -> execTraceroute(args)
-            "pgrep" -> matchingProcesses(args).joinToString("\n") { it.pid.toString() }
+            "pgrep" -> execPgrep(args)
             "truncate" -> execTruncate(args)
             "pkill", "killall" -> execPkill(cmd, args)
             "jobs" -> "[1]+  Stopped                 sleep 100"
@@ -324,10 +587,10 @@ class VirtualLinuxEngine(
             "whatis" -> "${args.firstOrNull() ?: "ls"} (1) - utilidad estándar de administración del sistema Linux"
             "apropos" -> "${args.firstOrNull() ?: "file"} (1) - herramientas relacionadas en el manual del sistema"
             "info" -> execMan(args)
-            "w" -> " 12:00:01 up 14 days,  3:22,  1 user,  load average: 0.15, 0.22, 0.18\nUSER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\nusuario  pts/0    192.168.1.10     11:40    0.00s  0.04s  0.00s w"
-            "who" -> "usuario  pts/0        2026-12-01 11:40 (192.168.1.10)"
-            "last" -> "usuario  pts/0        192.168.1.10     Tue Dec  1 11:40   still logged in\nreboot   system boot  6.8.0-generic    Tue Nov 17 08:38   still running"
-            "hostnamectl" -> "   Static hostname: linuxsellq\n  Operating System: Debian GNU/Linux 12 (bookworm)\n            Kernel: Linux 6.8.0-generic\n      Architecture: x86-64"
+            "w" -> "${uptimeLine()}\nUSER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\nusuario  pts/0    192.168.1.50     ${zoned(loginTime(), "HH:mm")}    0.00s  0.04s  0.00s w"
+            "who" -> "usuario  pts/0        ${zoned(loginTime(), "yyyy-MM-dd HH:mm")} (192.168.1.50)"
+            "last" -> "usuario  pts/0        192.168.1.50     ${zoned(loginTime(), "EEE MMM ppd HH:mm")}   still logged in\nreboot   system boot  $KERNEL    ${zoned(bootTime(), "EEE MMM ppd HH:mm")}   still running"
+            "hostnamectl" -> "   Static hostname: linuxsellq\n  Operating System: Debian GNU/Linux 12 (bookworm)\n            Kernel: Linux $KERNEL\n      Architecture: x86-64"
             "watch" -> if (args.isNotEmpty()) executeSingleCommand(args.filter { !it.startsWith("-") && it.toIntOrNull() == null }.joinToString(" ")) else "Usage: watch <command>"
             "awk" -> execAwk(args, stdIn)
             "sed" -> execSed(args, stdIn)
@@ -348,8 +611,21 @@ class VirtualLinuxEngine(
             "bc" -> "10"
             "apt", "apt-get" -> execApt(args)
             "nano", "vim", "vi" -> "Simulador interactivo: orden '$cmd' ejecutada. En un entorno interactivo completo presiona Ctrl+O/Ctrl+X o :wq para salir."
-            else -> "bash: $cmd: orden no encontrada"
+            else -> err("$notFoundPrefix: $cmd: orden no encontrada")
         }
+    }
+
+    private fun zoned(time: LocalDateTime, pattern: String): String =
+        time.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, Locale.US))
+
+    /** La sesión se abrió al encender la consola. */
+    private fun loginTime(): LocalDateTime = startedAt ?: realStart
+
+    private fun execId(args: List<String>): String {
+        val name = args.firstOrNull { !it.startsWith("-") } ?: user
+        val account = findUser(name) ?: return err("id: '$name': no existe ese usuario")
+        val groups = groupsOf(name).map { "${findGroup(it)?.getOrNull(2)}($it)" }
+        return "uid=${account[2]}($name) gid=${groups.first()} groups=${groups.joinToString(",")}"
     }
 
     private fun execLs(args: List<String>): String {
@@ -358,14 +634,16 @@ class VirtualLinuxEngine(
         val humanReadable = args.any { it.startsWith("-") && it.contains("h") }
 
         val pathArg = args.lastOrNull { !it.startsWith("-") } ?: "."
-        val targetNode = fs.findNode(pathArg, cwd)
-            ?: return "ls: no se puede acceder a '$pathArg': No existe el archivo o el directorio"
+        val targetNode = locate(pathArg)
+            ?: return pathFailure("ls: no se puede acceder a '$pathArg': $pathError")
 
-        if (targetNode is VirtualFile) {
-            return if (longFormat) formatNodeLong(targetNode, humanReadable) else targetNode.name
+        // Como el ls real, un archivo (o un directorio con -d) se nombra tal como se pidió
+        if (targetNode is VirtualFile || args.any { it.startsWith("-") && !it.startsWith("--") && 'd' in it }) {
+            return if (longFormat) formatLong(listOf(targetNode), humanReadable, pathArg) else pathArg
         }
 
         val dir = targetNode as VirtualDirectory
+        if (!canAccess(dir, READ)) return denied("ls: no se puede abrir el directorio '$pathArg': $DENIED")
         val items = dir.children.values
             .filter { showAll || !it.name.startsWith(".") }
             .sortedBy { it.name }
@@ -374,11 +652,7 @@ class VirtualLinuxEngine(
 
         return if (longFormat) {
             val totalBlocks = (items.sumOf { it.size } / 1024) + 4
-            val lines = mutableListOf("total $totalBlocks")
-            items.forEach { node ->
-                lines.add(formatNodeLong(node, humanReadable))
-            }
-            lines.joinToString("\n")
+            "total $totalBlocks\n${formatLong(items, humanReadable)}"
         } else {
             items.joinToString("  ") { node ->
                 if (node.isDirectory) "${node.name}/" else node.name
@@ -386,15 +660,25 @@ class VirtualLinuxEngine(
         }
     }
 
-    private fun formatNodeLong(node: VirtualNode, human: Boolean): String {
-        val perm = node.formatPermissions()
-        val links = if (node.isDirectory) 2 else 1
-        val sizeStr = if (human) formatHumanSize(node.size) else node.size.toString()
-        val nameStr = if (node.isDirectory) "${node.name}/" else node.name
-        return String.format(
-            "%-10s %2d %-8s %-8s %6s %s %s",
-            perm, links, node.owner, node.group, sizeStr, node.modifiedTime, nameStr
-        )
+    /** Como el ls real, cada columna es tan ancha como su valor más largo. */
+    private fun formatLong(nodes: List<VirtualNode>, human: Boolean, shownName: String? = null): String {
+        val rows = nodes.map { node ->
+            listOf(
+                node.formatPermissions(), if (node.isDirectory) "2" else "1", node.owner, node.group,
+                if (human) formatHumanSize(node.size) else node.size.toString(), node.modifiedTime,
+                shownName ?: if (node.isDirectory) "${node.name}/" else node.name
+            )
+        }
+        val widths = List(5) { column -> rows.maxOf { it[column].length } }
+        return rows.joinToString("\n") { row ->
+            row.mapIndexed { i, cell ->
+                when (i) {
+                    1, 4 -> cell.padStart(widths[i])
+                    2, 3 -> cell.padEnd(widths[i])
+                    else -> cell
+                }
+            }.joinToString(" ")
+        }
     }
 
     private fun formatHumanSize(bytes: Long): String {
@@ -411,11 +695,12 @@ class VirtualLinuxEngine(
         val targetNode = when (target) {
             "~", "" -> fs.findNode("/home/usuario")
             "-" -> previousCwd
-            else -> fs.findNode(target, cwd)
+            else -> locate(target)
         }
 
-        if (targetNode == null) return "bash: cd: $target: No existe el archivo o el directorio"
-        if (targetNode !is VirtualDirectory) return "bash: cd: $target: No es un directorio"
+        if (targetNode == null) return pathFailure("bash: cd: $target: $pathError")
+        if (targetNode !is VirtualDirectory) return err("bash: cd: $target: No es un directorio")
+        if (!canAccess(targetNode, EXECUTE)) return denied("bash: cd: $target: $DENIED")
 
         previousCwd = cwd
         cwd = targetNode
@@ -432,16 +717,14 @@ class VirtualLinuxEngine(
         } else {
             val sb = StringBuilder()
             for (fileName in fileArgs) {
-                val node = fs.findNode(fileName, cwd)
-                    ?: return "cat: $fileName: No existe el archivo o el directorio"
-                if (node.isDirectory) return "cat: $fileName: Es un directorio"
-                sb.append((node as VirtualFile).content)
+                openForReading("cat", fileName)?.let { sb.append(it.content) }
             }
             sb.toString()
         }
 
+        if (content.isEmpty()) return ""
         if (numberLines) {
-            return content.lines().mapIndexed { i, line ->
+            return content.removeSuffix("\n").lines().mapIndexed { i, line ->
                 String.format("%6d  %s", i + 1, line)
             }.joinToString("\n")
         }
@@ -468,12 +751,10 @@ class VirtualLinuxEngine(
         }
 
         val text = if (fileArgs.isNotEmpty()) {
-            val node = fs.findNode(fileArgs[0], cwd) ?: return "head: cannot open '${fileArgs[0]}': No such file or directory"
-            if (node.isDirectory) return "head: error reading '${fileArgs[0]}': Is a directory"
-            (node as VirtualFile).content
+            openForReading("head", fileArgs[0]) { "head: no se puede abrir '${fileArgs[0]}' para lectura: $it" }?.content ?: return ""
         } else stdIn
 
-        return text.lines().take(n).joinToString("\n")
+        return text.removeSuffix("\n").lines().take(n).joinToString("\n")
     }
 
     private fun execTail(args: List<String>, stdIn: String): String {
@@ -496,12 +777,10 @@ class VirtualLinuxEngine(
         }
 
         val text = if (fileArgs.isNotEmpty()) {
-            val node = fs.findNode(fileArgs[0], cwd) ?: return "tail: cannot open '${fileArgs[0]}': No such file or directory"
-            if (node.isDirectory) return "tail: error reading '${fileArgs[0]}': Is a directory"
-            (node as VirtualFile).content
+            openForReading("tail", fileArgs[0]) { "tail: no se puede abrir '${fileArgs[0]}' para lectura: $it" }?.content ?: return ""
         } else stdIn
 
-        return text.lines().takeLast(n).joinToString("\n")
+        return text.removeSuffix("\n").lines().takeLast(n).joinToString("\n")
     }
 
     private fun execWc(args: List<String>, stdIn: String): String {
@@ -511,21 +790,20 @@ class VirtualLinuxEngine(
 
         val fileArgs = args.filter { !it.startsWith("-") }
         val text = if (fileArgs.isNotEmpty()) {
-            val node = fs.findNode(fileArgs[0], cwd) ?: return "wc: ${fileArgs[0]}: No such file or directory"
-            if (node.isDirectory) return "wc: ${fileArgs[0]}: Is a directory"
-            (node as VirtualFile).content
+            openForReading("wc", fileArgs[0])?.content ?: return ""
         } else stdIn
 
-        val lines = if (text.isEmpty()) 0 else text.lines().size
+        val lines = if (text.isEmpty()) 0 else text.removeSuffix("\n").lines().size
         val words = if (text.isBlank()) 0 else text.trim().split(Regex("\\s+")).size
         val chars = text.toByteArray().size
 
-        return when {
+        val counts = when {
             countLines -> "$lines"
             countWords -> "$words"
             countChars -> "$chars"
             else -> "$lines  $words  $chars"
         }
+        return if (fileArgs.isEmpty()) counts else "$counts ${fileArgs[0]}"
     }
 
     private fun execGrep(args: List<String>, stdIn: String): String {
@@ -547,16 +825,14 @@ class VirtualLinuxEngine(
             }
         }
 
-        if (pattern.isEmpty()) return "grep: falta el patrón de búsqueda"
+        if (pattern.isEmpty()) return err("grep: falta el patrón de búsqueda")
 
         val sourceText = if (fileArgs.isNotEmpty()) {
-            val node = fs.findNode(fileArgs[0], cwd) ?: return "grep: ${fileArgs[0]}: No existe el archivo o el directorio"
-            if (node.isDirectory) return "grep: ${fileArgs[0]}: Es un directorio"
-            (node as VirtualFile).content
+            openForReading("grep", fileArgs[0])?.content ?: return ""
         } else stdIn
 
         val matchedLines = mutableListOf<String>()
-        val lines = sourceText.lines()
+        val lines = sourceText.removeSuffix("\n").lines()
 
         for ((index, line) in lines.withIndex()) {
             val matches = line.contains(pattern, ignoreCase = ignoreCase)
@@ -584,41 +860,52 @@ class VirtualLinuxEngine(
     }
 
     private fun execMkdir(args: List<String>): String {
-        val recursive = args.contains("-p")
+        val withParents = args.any { it == "-p" || it == "--parents" }
         val names = args.filter { !it.startsWith("-") }
-        if (names.isEmpty()) return "mkdir: falta un operando"
-
-        for (name in names) {
-            try {
-                if (recursive) {
-                    fs.mkdirPath(if (name.startsWith("/")) name else "${getCurrentPath()}/$name")
-                } else {
-                    val parentPath = if (name.contains("/")) name.substringBeforeLast("/") else "."
-                    val dirName = if (name.contains("/")) name.substringAfterLast("/") else name
-                    val parentNode = fs.findNode(parentPath, cwd)
-                        ?: return "mkdir: no se puede crear el directorio '$name': No existe el archivo o el directorio"
-                    if (parentNode !is VirtualDirectory) return "mkdir: no se puede crear '$name': No es un directorio"
-                    if (parentNode.children.containsKey(dirName)) {
-                        return "mkdir: no se puede crear el directorio '$name': El archivo ya existe"
-                    }
-                    parentNode.children[dirName] = VirtualDirectory(dirName)
-                }
-            } catch (e: Exception) {
-                return "mkdir: ${e.message}"
-            }
-        }
+        if (names.isEmpty()) return err("mkdir: falta un operando")
+        names.forEach { makeDirectory(it, withParents) }
         return ""
     }
 
+    private fun makeDirectory(path: String, withParents: Boolean): VirtualDirectory? {
+        fun problem(reason: String) = "mkdir: no se puede crear el directorio '$path': $reason"
+        val existing = locate(path)
+        if (existing is VirtualDirectory && withParents) return existing
+        if (existing != null) {
+            err(problem("El archivo ya existe"))
+            return null
+        }
+        if (pathError == DENIED) {
+            denied(problem(DENIED))
+            return null
+        }
+        val parent = locate(parentPath(path)) ?: if (withParents) makeDirectory(parentPath(path), true) ?: return null else null
+        when {
+            parent == null -> pathFailure(problem(pathError))
+            parent !is VirtualDirectory -> err(problem("No es un directorio"))
+            !canAccess(parent, WRITE or EXECUTE) -> denied(problem(DENIED))
+            else -> return addDirectory(parent, baseName(path))
+        }
+        return null
+    }
+
+    private fun addDirectory(parent: VirtualDirectory, name: String, permissions: Int = 0x1ED): VirtualDirectory =
+        VirtualDirectory(name, permissions, user, primaryGroup(user), now()).also {
+            it.parent = parent
+            parent.children[name] = it
+        }
+
     private fun execTouch(args: List<String>): String {
         val names = args.filter { !it.startsWith("-") }
-        if (names.isEmpty()) return "touch: falta un operando"
+        if (names.isEmpty()) return err("touch: falta un operando")
         for (name in names) {
-            val parentPath = if (name.contains("/")) name.substringBeforeLast("/") else "."
-            val fileName = if (name.contains("/")) name.substringAfterLast("/") else name
-            val parentNode = fs.findNode(parentPath, cwd) ?: return "touch: no se puede tocar '$name': No existe el directorio"
-            if (parentNode is VirtualDirectory) {
-                fs.touch(parentNode, fileName, "")
+            fun problem(reason: String) = "touch: no se puede efectuar 'touch' sobre '$name': $reason"
+            val existing = locate(name)
+            when {
+                existing == null && pathError == DENIED -> denied(problem(DENIED))
+                existing == null -> createFile(name, ::problem)
+                existing.owner == user || canAccess(existing, WRITE) -> existing.modifiedAt = now()
+                else -> denied(problem(DENIED))
             }
         }
         return ""
@@ -626,30 +913,26 @@ class VirtualLinuxEngine(
 
     private fun execRmdir(args: List<String>): String {
         val targets = args.filter { !it.startsWith("-") }
-        if (targets.isEmpty()) return "rmdir: falta un operando"
-        val messages = mutableListOf<String>()
+        if (targets.isEmpty()) return err("rmdir: falta un operando")
         for (target in targets) {
-            val node = fs.findNode(target, cwd)
-                ?: return "rmdir: fallo al borrar '$target': No existe el archivo o el directorio"
-            if (node !is VirtualDirectory) {
-                return "rmdir: fallo al borrar '$target': No es un directorio"
+            fun problem(reason: String) = "rmdir: fallo al borrar '$target': $reason"
+            val node = locate(target)
+            val obstacle = node?.let(::removalProblem)
+            when {
+                node == null -> pathFailure(problem(pathError))
+                node !is VirtualDirectory -> err(problem("No es un directorio"))
+                node.children.isNotEmpty() -> err(problem("El directorio no está vacío"))
+                obstacle != null -> denied(problem(obstacle))
+                else -> fs.getParent(node)?.children?.remove(node.name)
             }
-            if (node.children.isNotEmpty()) {
-                return "rmdir: fallo al borrar '$target': Directory not empty"
-            }
-            val res = fs.removeNode(target, cwd, recursive = true)
-            if (res.isFailure) {
-                return "rmdir: fallo al borrar '$target': ${res.exceptionOrNull()?.message}"
-            }
-            messages.add("✓ Carpeta vacía '$target' eliminada.")
         }
-        return messages.joinToString("\n")
+        return ""
     }
 
     private fun execTac(args: List<String>, stdIn: String): String {
-        val content = resolveTextInput(args, stdIn)
+        val content = resolveTextInput("tac", args, stdIn)
         if (content.isBlank()) return ""
-        return content.lines().reversed().joinToString("\n")
+        return content.removeSuffix("\n").lines().reversed().joinToString("\n")
     }
 
     private fun execRm(args: List<String>): String {
@@ -659,54 +942,93 @@ class VirtualLinuxEngine(
         val verbose = flagArgs.any { it.contains("v") }
         val targets = args.filter { !it.startsWith("-") }
 
-        if (targets.isEmpty()) return "rm: falta un operando"
+        if (targets.isEmpty()) return err("rm: falta un operando")
 
         val verboseLines = mutableListOf<String>()
         for (target in targets) {
             if (target == "/" || target == "/*") {
-                return "rm: es peligroso operar recursivamente sobre '/' (--preserve-root activo)"
+                return err("rm: es peligroso operar recursivamente sobre '/' (--preserve-root activo)")
             }
-            val res = fs.removeNode(target, cwd, recursive = recursive)
-            if (res.isFailure && !force) {
-                return "rm: no se puede borrar '$target': ${res.exceptionOrNull()?.message}"
-            }
-            if (verbose && res.isSuccess) {
-                verboseLines.add("removed '$target'")
+            val node = locate(target)
+            when {
+                node == null && pathError == NOT_FOUND && force -> Unit
+                node == null -> pathFailure("rm: no se puede borrar '$target': $pathError")
+                node is VirtualDirectory && !recursive -> err("rm: no se puede borrar '$target': Es un directorio")
+                removeTree(node, target) && verbose -> verboseLines.add("removed '$target'")
             }
         }
         return verboseLines.joinToString("\n")
     }
 
-    private fun execChmod(args: List<String>): String {
-        val operands = args.filter { it != "-R" }
-        if (operands.size < 2) return "chmod: falta un operando"
-        val modeStr = operands[0]
-        val targetPath = operands[1]
-        val node = fs.findNode(targetPath, cwd) ?: return "chmod: no se puede acceder a '$targetPath': No existe el archivo o el directorio"
+    /** Vacía cada directorio antes de borrarlo; lo que no se puede borrar se queda, con su aviso. */
+    private fun removeTree(node: VirtualNode, path: String): Boolean {
+        if (node is VirtualDirectory && node.children.isNotEmpty()) {
+            if (!canAccess(node, READ or EXECUTE)) {
+                denied("rm: no se puede borrar '$path': $DENIED")
+                return false
+            }
+            val emptied = node.children.values.toList().map { removeTree(it, "${path.trimEnd('/')}/${it.name}") }.all { it }
+            if (!emptied) return false
+        }
+        removalProblem(node)?.let {
+            denied("rm: no se puede borrar '$path': $it")
+            return false
+        }
+        fs.getParent(node)?.children?.remove(node.name)
+        return true
+    }
 
-        node.permissions = modeStr.toIntOrNull(8)
-            ?: applySymbolicMode(modeStr, node.permissions)
-            ?: return "chmod: modo inválido: '$modeStr'"
+    private fun execChmod(args: List<String>): String {
+        val flags = setOf("-R", "-v", "-c", "-f", "--recursive")
+        val operands = args.filter { it !in flags }
+        if (operands.size < 2) return err("chmod: falta un operando")
+        val mode = operands[0]
+        val recursive = args.any { it == "-R" || it == "--recursive" }
+        if (newMode(mode, 0, false) == null) return err("chmod: modo inválido: '$mode'")
+        for (target in operands.drop(1)) {
+            val node = locate(target)
+            if (node == null) {
+                pathFailure("chmod: no se puede acceder a '$target': $pathError")
+                continue
+            }
+            walk("chmod", node, target, recursive) { item, path ->
+                if (user == "root" || item.owner == user) {
+                    item.permissions = newMode(mode, item.permissions, item.isDirectory) ?: item.permissions
+                } else denied("chmod: cambiando los permisos de '$path': $NOT_PERMITTED")
+            }
+        }
         return ""
     }
 
+    private fun newMode(mode: String, current: Int, isDirectory: Boolean): Int? =
+        if (OCTAL_MODE.matches(mode)) mode.toInt(8) else applySymbolicMode(mode, current, isDirectory)
+
     /** Modos como +x, u+rw, go-rwx o u=rw,g=r. Devuelve null si no se entiende. */
-    private fun applySymbolicMode(mode: String, current: Int): Int? {
+    private fun applySymbolicMode(mode: String, current: Int, isDirectory: Boolean): Int? {
         var result = current
         for (clause in mode.split(",")) {
             val (who, op, what) = SYMBOLIC_MODE.matchEntire(clause)?.destructured ?: return null
             var bits = 0
-            if ('r' in what) bits = bits or 4
-            if ('w' in what) bits = bits or 2
-            if ('x' in what) bits = bits or 1
+            if ('r' in what) bits = bits or READ
+            if ('w' in what) bits = bits or WRITE
+            if ('x' in what || ('X' in what && (isDirectory || current and 0x49 != 0))) bits = bits or EXECUTE
             val targets = if (who.isEmpty() || 'a' in who) "ugo" else who
+            var mask = 0
+            var change = 0
             for (target in targets.toSet()) {
                 val shift = when (target) { 'u' -> 6; 'g' -> 3; else -> 0 }
-                result = when (op) {
-                    "+" -> result or (bits shl shift)
-                    "-" -> result and (bits shl shift).inv()
-                    else -> (result and (7 shl shift).inv()) or (bits shl shift)
-                }
+                mask = mask or (7 shl shift)
+                change = change or (bits shl shift)
+                if ('s' in what && target == 'u') change = change or VirtualNode.SETUID
+                if ('s' in what && target == 'g') change = change or VirtualNode.SETGID
+                if ('t' in what && target == 'o') change = change or VirtualNode.STICKY
+            }
+            // Sin u, g, o ni a manda la umask 022: '+w' solo da escritura al dueño
+            if (who.isEmpty()) change = change and UMASK.inv()
+            result = when (op) {
+                "+" -> result or change
+                "-" -> result and change.inv()
+                else -> (result and mask.inv()) or change
             }
         }
         return result
@@ -714,37 +1036,132 @@ class VirtualLinuxEngine(
 
     private fun execTruncate(args: List<String>): String {
         val target = args.lastOrNull()?.takeIf { it.toLongOrNull() == null && !it.startsWith("-") }
-            ?: return "truncate: falta un archivo como operando"
-        if ("-s" !in args && "-s0" !in args && "--size=0" !in args) return "truncate: debes indicar el tamaño, por ejemplo '-s 0'"
-        if ("-s" in args && args.getOrNull(args.indexOf("-s") + 1) != "0") return "truncate: este simulador solo admite '-s 0'"
-        val node = fs.findNode(target, cwd) as? VirtualFile
-            ?: return "truncate: no se puede abrir '$target': No existe el archivo"
-        node.content = ""
+            ?: return err("truncate: falta un archivo como operando")
+        if ("-s" !in args && "-s0" !in args && "--size=0" !in args) return err("truncate: debes indicar el tamaño, por ejemplo '-s 0'")
+        if ("-s" in args && args.getOrNull(args.indexOf("-s") + 1) != "0") return err("truncate: este simulador solo admite '-s 0'")
+        val node = locate(target)
+        when {
+            node == null -> pathFailure("truncate: no se puede abrir '$target' para escritura: $pathError")
+            node !is VirtualFile -> err("truncate: no se puede abrir '$target' para escritura: Es un directorio")
+            !canAccess(node, WRITE) -> denied("truncate: no se puede abrir '$target' para escritura: $DENIED")
+            else -> {
+                node.content = ""
+                node.modifiedAt = now()
+            }
+        }
         return ""
     }
 
-    private fun matchingProcesses(args: List<String>): List<VirtualProcess> {
-        val pattern = args.lastOrNull { !it.startsWith("-") } ?: return emptyList()
-        return processTable.getAll().filter { it.command.contains(pattern) }
+    // ---------- Señales y procesos ----------
+
+    /** Número de una señal escrita como '9', 'KILL' o 'SIGKILL'. */
+    private fun signalNumber(name: String): Int? =
+        name.toIntOrNull()?.takeIf { it in 0..64 } ?: (SIGNALS.indexOf(name.uppercase().removePrefix("SIG")) + 1).takeIf { it > 0 }
+
+    /** Entrega la señal si el proceso es del usuario o si va con sudo. Devuelve si pudo. */
+    private fun sendSignal(process: VirtualProcess, signal: Int): Boolean {
+        if (user != "root" && process.user != user) return false
+        // init, el kernel y la shell de esta sesión ignoran las señales
+        if (!process.isProtected) processTable.signal(process, signal)
+        // Al terminar con orden, el proceso maestro de nginx se lleva a su worker
+        if (process.pid == 620 && signal in setOf(2, 3, 15)) processTable.remove(NGINX_WORKER.pid)
+        return true
     }
 
+    private class ProcessQuery(val signal: Int, val list: Boolean, val full: Boolean, val matches: List<VirtualProcess>)
+
+    /** Opciones comunes de pgrep, pkill y killall. Devuelve null si ya informó de un error. */
+    private fun queryProcesses(cmd: String, args: List<String>): ProcessQuery? {
+        var signal = 15
+        var owner: String? = null
+        var full = false
+        var exact = cmd == "killall"
+        var list = false
+        var listFull = false
+        val patterns = mutableListOf<String>()
+        var i = 0
+        while (i < args.size) {
+            val arg = args[i]
+            when {
+                arg == "-u" || arg == "-U" -> owner = args.getOrNull(++i)
+                arg == "-s" || arg == "--signal" -> signal = signalNumber(args.getOrNull(++i).orEmpty()) ?: signal
+                arg == "-f" -> full = true
+                arg == "-x" -> exact = true
+                arg == "-l" -> list = true
+                arg == "-a" -> listFull = true
+                arg.startsWith("-") -> signal = signalNumber(arg.drop(1)) ?: signal
+                else -> patterns += arg
+            }
+            i++
+        }
+        if (patterns.isEmpty() && owner == null) {
+            err("$cmd: falta el nombre del proceso")
+            return null
+        }
+        val pattern = patterns.lastOrNull()
+        val regex = pattern?.let { runCatching { Regex(it) }.getOrElse { _ -> Regex(Regex.escape(pattern)) } }
+        val matches = processTable.getAll().filter { process ->
+            val text = if (full) process.command else process.program
+            (owner == null || process.user == owner) &&
+                (regex == null || if (exact) regex.matches(text) else regex.containsMatchIn(text))
+        }
+        return ProcessQuery(signal, list || listFull, listFull, matches)
+    }
+
+    private fun execPgrep(args: List<String>): String {
+        val query = queryProcesses("pgrep", args) ?: return ""
+        failed = query.matches.isEmpty()
+        return query.matches.joinToString("\n") { if (query.list) "${it.pid} ${if (query.full) it.command else it.program}" else "${it.pid}" }
+    }
+
+    /** Como los reales, no dicen nada cuando funcionan. 'pkill' tampoco avisa si no encuentra a nadie; 'killall' sí. */
     private fun execPkill(cmd: String, args: List<String>): String {
-        val pattern = args.lastOrNull { !it.startsWith("-") } ?: return "$cmd: falta el nombre del proceso"
-        val matches = matchingProcesses(args)
-        if (matches.isEmpty()) return "$cmd: ningún proceso coincide con '$pattern'"
-        val errors = matches.map { processTable.killProcess(it.pid) }.filter { !it.first }.map { it.second }
-        return errors.joinToString("\n").ifEmpty { "✓ Señal enviada a procesos coincidentes ($pattern)." }
+        val query = queryProcesses(cmd, args) ?: return ""
+        if (query.matches.isEmpty()) {
+            failed = true
+            return if (cmd == "killall") err("${args.lastOrNull { !it.startsWith("-") }}: proceso no encontrado") else ""
+        }
+        query.matches.filterNot { sendSignal(it, query.signal) }.forEach {
+            denied(
+                if (cmd == "killall") "${it.program}(${it.pid}): $NOT_PERMITTED"
+                else "pkill: fallo al matar el pid ${it.pid}: $NOT_PERMITTED"
+            )
+        }
+        return ""
     }
 
-    private fun execChown(args: List<String>): String {
-        if (args.size < 2) return "chown: falta un operando"
-        val ownerGroup = args[0]
-        val target = args[1]
-        val node = fs.findNode(target, cwd) ?: return "chown: no existe '$target'"
+    /** 'chown dueño[:grupo]' y 'chgrp grupo', con -R y varios destinos. */
+    private fun execChown(cmd: String, args: List<String>): String {
+        val operands = args.filter { !it.startsWith("-") }
+        if (operands.size < 2) return err("$cmd: falta un operando")
+        val spec = operands[0]
+        val ownerName = if (cmd == "chgrp") "" else spec.substringBefore(":")
+        val groupName = when {
+            cmd == "chgrp" -> spec
+            spec.endsWith(":") && ownerName.isNotEmpty() -> primaryGroup(ownerName)
+            else -> spec.substringAfter(":", "")
+        }
+        val newOwner = if (ownerName.isEmpty()) null else findUser(ownerName)?.get(0) ?: return err("$cmd: usuario inválido: '$spec'")
+        val newGroup = if (groupName.isEmpty()) null else findGroup(groupName)?.get(0) ?: return err("$cmd: grupo inválido: '$spec'")
+        val recursive = args.any { it == "--recursive" || (it.startsWith("-") && !it.startsWith("--") && 'R' in it) }
 
-        val parts = ownerGroup.split(":")
-        node.owner = parts[0]
-        if (parts.size > 1) node.group = parts[1]
+        for (target in operands.drop(1)) {
+            val node = locate(target)
+            if (node == null) {
+                pathFailure("$cmd: no se puede acceder a '$target': $pathError")
+                continue
+            }
+            walk(cmd, node, target, recursive) { item, path ->
+                // Regalar un archivo es cosa de root; el dueño solo puede pasarlo a otro de sus propios grupos
+                val ownsIt = item.owner == user
+                val allowed = user == "root" || (ownsIt && (newOwner == null || newOwner == user) &&
+                    (newGroup == null || newGroup == item.group || newGroup in groupsOf(user)))
+                if (allowed) {
+                    newOwner?.let { item.owner = it }
+                    newGroup?.let { item.group = it }
+                } else denied("$cmd: cambiando el ${if (newOwner == null) "grupo" else "propietario"} de '$path': $NOT_PERMITTED")
+            }
+        }
         return ""
     }
 
@@ -757,10 +1174,9 @@ class VirtualLinuxEngine(
     private fun execTop(): String {
         val cpu = cpuPercent()
         val rows = processTable.getAll().sortedByDescending { it.cpu }.joinToString("\n") { p ->
-            val program = p.command.substringBefore(' ').substringAfterLast('/').trim(':', '-')
-            String.format(Locale.US, "%5d %-8s %5.1f %4.1f %s", p.pid, p.user, p.cpu, p.mem, program)
+            String.format(Locale.US, "%5d %-8s %5.1f %4.1f %s", p.pid, p.user, p.cpu, p.mem, p.program)
         }
-        return """top - 12:00:01 up 4:00, 1 user
+        return """top - ${zoned(now(), "HH:mm:ss")} up ${uptime()}, 1 user
 %Cpu(s): $cpu us, ${100 - cpu} id
 MiB Mem: 3920 total, 2140 free
 
@@ -769,25 +1185,43 @@ MiB Mem: 3920 total, 2140 free
     }
 
     private fun execKill(args: List<String>): String {
-        if (args.isEmpty()) return "kill: uso: kill [-s señal | -n señal] pid | pid ..."
-        var sig = 15
-        var pidStr = args[0]
-        if (args[0].startsWith("-")) {
-            sig = args[0].removePrefix("-").toIntOrNull() ?: 15
-            if (args.size < 2) return "kill: falta el PID"
-            pidStr = args[1]
+        if (args.isEmpty()) return err("kill: uso: kill [-s señal | -n señal] pid | pid ...")
+        if (args[0] == "-l" || args[0] == "-L") {
+            return SIGNALS.withIndex().chunked(5).joinToString("\n") { row ->
+                row.joinToString(" ") { (index, name) -> String.format("%2d) %-11s", index + 1, "SIG$name") }.trimEnd()
+            }
         }
-        val pid = pidStr.toIntOrNull() ?: return "kill: argumentos de PID inválidos: '$pidStr'"
-        val result = processTable.killProcess(pid, sig)
-        return if (result.first) "" else result.second
+        // La shell trae su propio 'kill'; con sudo se ejecuta el programa /bin/kill
+        val builtin = user == currentUser
+        fun problem(pid: Int, reason: String) = if (builtin) "bash: kill: ($pid) - $reason" else "kill: ($pid): $reason"
+
+        val signalName = when {
+            args[0] == "-s" || args[0] == "-n" -> args.getOrNull(1).orEmpty()
+            args[0].startsWith("-") -> args[0].drop(1)
+            else -> null
+        }
+        val signal = if (signalName == null) 15 else signalNumber(signalName)
+            ?: return err("bash: kill: $signalName: especificación de señal inválida")
+        val pids = args.drop(when { signalName == null -> 0; args[0] == "-s" || args[0] == "-n" -> 2; else -> 1 })
+        if (pids.isEmpty()) return err("kill: falta el PID")
+        for (raw in pids) {
+            val pid = raw.toIntOrNull()
+            val process = pid?.let(processTable::findByPid)
+            when {
+                pid == null -> err("bash: kill: $raw: los argumentos deben ser identificadores de proceso o de trabajo")
+                process == null -> err(problem(pid, "No existe el proceso"))
+                !sendSignal(process, signal) -> denied(problem(pid, NOT_PERMITTED))
+            }
+        }
+        return ""
     }
 
     private fun execUname(args: List<String>): String {
         val all = args.any { it.contains("a") }
         val release = args.any { it.contains("r") }
         return when {
-            all -> "Linux linuxsellq 6.6.137-amd64 #1 SMP PREEMPT_DYNAMIC Debian x86_64 GNU/Linux"
-            release -> "6.6.137-amd64"
+            all -> "Linux linuxsellq $KERNEL #1 SMP PREEMPT_DYNAMIC Debian x86_64 GNU/Linux"
+            release -> KERNEL
             else -> "Linux"
         }
     }
@@ -863,10 +1297,11 @@ rtt min/avg/max/mdev = 0.038/0.040/0.042/0.002 ms
     }
 
     private fun execCurl(args: List<String>): String {
-        val url = args.lastOrNull { !it.startsWith("-") } ?: return "curl: try 'curl --help' for more information"
+        val url = args.lastOrNull { !it.startsWith("-") } ?: return err("curl: try 'curl --help' for more information")
         if ("localhost" in url || "127.0.0.1" in url) {
-            if (!isServiceUp("tienda")) return "curl: (22) The requested URL returned error: 502 Bad Gateway"
-            if (!isServiceUp("postgresql")) return "curl: (22) The requested URL returned error: 500 Internal Server Error"
+            if (!isServiceUp("nginx")) return err("curl: (7) Failed to connect to localhost port 80: Conexión rehusada")
+            if (!isServiceUp("tienda")) return err("curl: (22) The requested URL returned error: 502")
+            if (!isServiceUp("postgresql")) return err("curl: (22) The requested URL returned error: 500")
         }
         return """<!DOCTYPE html>
 <html>
@@ -904,32 +1339,6 @@ Características avanzadas:
                 val (k, v) = arg.split("=", limit = 2)
                 envVars[k] = v.removeSurrounding("\"")
             }
-        }
-        return ""
-    }
-
-    private fun handleFileRedirection(targetPath: String, content: String, append: Boolean): String {
-        val parentPath = if (targetPath.contains("/")) targetPath.substringBeforeLast("/") else "."
-        val fileName = if (targetPath.contains("/")) targetPath.substringAfterLast("/") else targetPath
-
-        val parentNode = fs.findNode(parentPath, cwd)
-            ?: return "bash: $targetPath: No existe el directorio"
-        if (parentNode !is VirtualDirectory) return "bash: $targetPath: No es un directorio"
-
-        val existing = parentNode.children[fileName]
-        if (existing != null && existing is VirtualDirectory) {
-            return "bash: $targetPath: Es un directorio"
-        }
-
-        if (existing is VirtualFile) {
-            if (append) {
-                existing.append(content + (if (content.endsWith("\n")) "" else "\n"))
-            } else {
-                existing.content = content + (if (content.endsWith("\n")) "" else "\n")
-            }
-        } else {
-            val formatted = content + (if (content.endsWith("\n")) "" else "\n")
-            fs.touch(parentNode, fileName, formatted)
         }
         return ""
     }
@@ -973,26 +1382,105 @@ Características avanzadas:
         return tokens
     }
 
-    /**
-     * Autocomplete suggestions for Tab key.
-     */
+    /** Copia o mueve cada origen a su destino: dentro de él si es un directorio, o con ese nombre si no. */
+    private fun transfer(cmd: String, operands: List<String>, action: (VirtualNode, String, VirtualDirectory, String, String) -> Unit) {
+        val dest = operands.last()
+        val destNode = locate(dest)
+        if (destNode == null && pathError == DENIED) {
+            denied("$cmd: fallo al acceder a '$dest': $DENIED")
+            return
+        }
+        if (operands.size > 2 && destNode !is VirtualDirectory) {
+            err("$cmd: el objetivo '$dest' no es un directorio")
+            return
+        }
+        for (source in operands.dropLast(1)) {
+            val node = locate(source)
+            if (node == null) {
+                pathFailure("$cmd: no se puede efectuar 'stat' sobre '$source': $pathError")
+                continue
+            }
+            val inside = destNode is VirtualDirectory
+            val name = if (inside) node.name else baseName(dest)
+            val path = if (inside) "${dest.trimEnd('/')}/$name" else dest
+            val dir = if (inside) destNode else locate(parentPath(dest))
+            when {
+                dir !is VirtualDirectory -> err("$cmd: no se puede crear '$dest': $NOT_FOUND")
+                dir.children[name] === node -> err("$cmd: '$source' y '$path' son el mismo archivo")
+                node is VirtualDirectory && generateSequence(dir) { fs.getParent(it) }.any { it === node } ->
+                    err("$cmd: no se puede ${if (cmd == "cp") "copiar" else "mover"} un directorio, '$source', dentro de sí mismo, '$path'")
+                else -> action(node, source, dir, name, path)
+            }
+        }
+    }
+
     private fun execCp(args: List<String>): String {
-        val recursive = args.any { it.contains("r") || it.contains("R") }
-        val nonFlags = args.filter { !it.startsWith("-") }
-        if (nonFlags.size < 2) return "cp: falta el archivo de destino después de '${nonFlags.firstOrNull() ?: ""}'"
-        val src = nonFlags[0]
-        val dest = nonFlags[1]
-        val res = fs.copyNode(src, dest, cwd, recursive = recursive)
-        return if (res.isFailure) "cp: ${res.exceptionOrNull()?.message}" else ""
+        val flags = args.filter { it.startsWith("-") && !it.startsWith("--") }.joinToString("")
+        val recursive = flags.any { it in "rRa" } || "--recursive" in args
+        val preserve = flags.any { it in "pa" }
+        val operands = args.filter { !it.startsWith("-") }
+        if (operands.size < 2) return err("cp: falta el archivo de destino después de '${operands.firstOrNull() ?: ""}'")
+        transfer("cp", operands) { node, source, dir, name, path ->
+            if (node is VirtualDirectory && !recursive) err("cp: -r no especificado; se omite el directorio '$source'")
+            else copyTree(node, source, dir, name, path, preserve)
+        }
+        return ""
+    }
+
+    /** La copia es de quien copia y respeta la umask, salvo con -p o -a. */
+    private fun copyTree(node: VirtualNode, source: String, dir: VirtualDirectory, name: String, path: String, preserve: Boolean) {
+        val existing = dir.children[name]
+        val copy: VirtualNode
+        if (node is VirtualDirectory) {
+            when {
+                !canAccess(node, READ or EXECUTE) -> { denied("cp: no se puede acceder a '$source': $DENIED"); return }
+                existing is VirtualFile -> { err("cp: no se puede sobrescribir '$path', que no es un directorio"); return }
+                existing == null && !canAccess(dir, WRITE or EXECUTE) -> { denied("cp: no se puede crear el directorio '$path': $DENIED"); return }
+            }
+            val children = node.children.values.toList()
+            copy = existing as? VirtualDirectory ?: addDirectory(dir, name, node.permissions and UMASK.inv())
+            children.forEach { copyTree(it, "${source.trimEnd('/')}/${it.name}", copy as VirtualDirectory, it.name, "$path/${it.name}", preserve) }
+        } else {
+            node as VirtualFile
+            when {
+                !canAccess(node, READ) -> { denied("cp: no se puede abrir '$source' para lectura: $DENIED"); return }
+                existing is VirtualDirectory -> { err("cp: no se puede sobrescribir el directorio '$path' con algo que no lo es"); return }
+                existing != null && !canAccess(existing, WRITE) || existing == null && !canAccess(dir, WRITE or EXECUTE) -> {
+                    denied("cp: no se puede crear el archivo regular '$path': $DENIED")
+                    return
+                }
+                (node.reportedSize ?: 0) > diskFreeBytes() -> { err("cp: error al escribir '$path': $NO_SPACE"); return }
+            }
+            copy = existing as? VirtualFile ?: fs.touch(dir, name, "", node.permissions and 0x1FF and UMASK.inv(), user, primaryGroup(user))
+            (copy as VirtualFile).copyContentFrom(node)
+            copy.modifiedAt = now()
+        }
+        if (preserve) {
+            copy.permissions = node.permissions
+            copy.modifiedAt = node.modifiedAt
+            if (user == "root") {
+                copy.owner = node.owner
+                copy.group = node.group
+            }
+        }
     }
 
     private fun execMv(args: List<String>): String {
-        val nonFlags = args.filter { !it.startsWith("-") }
-        if (nonFlags.size < 2) return "mv: falta el destino para '${nonFlags.firstOrNull() ?: ""}'"
-        val src = nonFlags[0]
-        val dest = nonFlags[1]
-        val res = fs.moveNode(src, dest, cwd)
-        return if (res.isFailure) "mv: ${res.exceptionOrNull()?.message}" else ""
+        val operands = args.filter { !it.startsWith("-") }
+        if (operands.size < 2) return err("mv: falta el destino para '${operands.firstOrNull() ?: ""}'")
+        transfer("mv", operands) { node, source, dir, name, path ->
+            val existing = dir.children[name]
+            val obstacle = removalProblem(node)
+                ?: DENIED.takeIf { !canAccess(dir, WRITE or EXECUTE) }
+                ?: existing?.let(::removalProblem)
+            when {
+                obstacle != null -> denied("mv: no se puede mover '$source' a '$path': $obstacle")
+                existing is VirtualDirectory && node !is VirtualDirectory -> err("mv: no se puede sobrescribir el directorio '$path' con algo que no lo es")
+                existing is VirtualDirectory && existing.children.isNotEmpty() -> err("mv: no se puede mover '$source' a '$path': El directorio no está vacío")
+                else -> fs.moveInto(node, dir, name)
+            }
+        }
+        return ""
     }
 
     private fun execFind(args: List<String>): String {
@@ -1005,7 +1493,7 @@ Características avanzadas:
                 namePattern = args[i + 1].removeSurrounding("\"").removeSurrounding("'")
                 i += 2
             } else if (args[i] == "-size" && i + 1 < args.size) {
-                sizeFilter = parseSizeFilter(args[i + 1]) ?: return "find: argumento de -size inválido: '${args[i + 1]}'"
+                sizeFilter = parseSizeFilter(args[i + 1]) ?: return err("find: argumento de -size inválido: '${args[i + 1]}'")
                 i += 2
             } else if (args[i] in setOf("-type", "-perm", "-user", "-mtime", "-maxdepth")) {
                 i += 2
@@ -1016,12 +1504,10 @@ Características avanzadas:
                 i++
             }
         }
-        val startNode = fs.findNode(startPath, cwd)
-            ?: return "find: '$startPath': No existe el archivo o el directorio"
+        val startNode = locate(startPath) ?: return pathFailure("find: '$startPath': $pathError")
 
         val matches = mutableListOf<String>()
-        fun walk(node: VirtualNode, currentPrefix: String) {
-            val path = "${currentPrefix.trimEnd('/')}/${node.name}"
+        fun visit(node: VirtualNode, path: String) {
             val matchesPattern = namePattern.isEmpty() ||
                 (namePattern.startsWith("*") && node.name.endsWith(namePattern.removePrefix("*"))) ||
                 (namePattern.endsWith("*") && node.name.startsWith(namePattern.removeSuffix("*"))) ||
@@ -1030,19 +1516,14 @@ Características avanzadas:
             if (matchesPattern && sizeFilter(node)) matches.add(path)
 
             if (node is VirtualDirectory) {
-                node.children.values.sortedBy { it.name }.forEach { child ->
-                    walk(child, path)
+                if (!canAccess(node, READ or EXECUTE)) {
+                    denied("find: '$path': $DENIED")
+                    return
                 }
+                node.children.values.sortedBy { it.name }.forEach { visit(it, "${path.trimEnd('/')}/${it.name}") }
             }
         }
-        if (startNode is VirtualDirectory) {
-            if (sizeFilter(startNode)) matches.add(startPath)
-            startNode.children.values.sortedBy { it.name }.forEach { child ->
-                walk(child, startPath)
-            }
-        } else {
-            matches.add(startPath)
-        }
+        visit(startNode, startPath)
         return matches.joinToString("\n")
     }
 
@@ -1080,9 +1561,20 @@ Características avanzadas:
         return if (target in builtins) "$target is a shell builtin" else "$target is /usr/bin/$target"
     }
 
-    private fun execUptime(): String {
-        return " 10:15:22 up 14 days,  3:42,  2 users,  load average: 0.12, 0.08, 0.05"
+    /** Tiempo encendida con el formato de uptime y top: "19:14" o "1 day, 7:02". */
+    private fun uptime(): String {
+        val up = Duration.between(bootTime(), now())
+        val clock = String.format("%2d:%02d", up.toHours() % 24, up.toMinutes() % 60)
+        return if (up.toDays() == 0L) clock.trim() else "${up.toDays()} ${if (up.toDays() == 1L) "day" else "days"}, $clock"
     }
+
+    /** La carga media sigue a la CPU, contando los 4 núcleos de esta máquina. */
+    private fun uptimeLine(): String {
+        val load = cpuPercent() / 25.0
+        return String.format(Locale.US, " %s up %s,  1 user,  load average: %.2f, %.2f, %.2f", zoned(now(), "HH:mm:ss"), uptime(), load, load * 0.96, load * 0.9)
+    }
+
+    private fun execUptime(): String = uptimeLine()
 
     private fun execEnv(args: List<String>): String {
         val specific = args.firstOrNull { !it.startsWith("-") }
@@ -1091,6 +1583,20 @@ Características avanzadas:
         }
         return envVars.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" }
     }
+
+    /** "since" y antigüedad tal como los escribe systemd. */
+    private fun sinceText(time: LocalDateTime): String {
+        val age = Duration.between(time, now())
+        val ago = when {
+            age.toMinutes() < 1 -> "${age.seconds.coerceAtLeast(0)}s ago"
+            age.toHours() < 1 -> "${age.toMinutes()}min ago"
+            age.toDays() < 1 -> "${age.toHours()}h ${age.toMinutes() % 60}min ago"
+            else -> "1 day ${age.toHours() % 24}h ago"
+        }
+        return "since ${zoned(time, "EEE yyyy-MM-dd HH:mm:ss zzz")}; $ago"
+    }
+
+    private fun serviceName(raw: String): String = raw.removeSuffix(".service").let { if (it == "sshd") "ssh" else it }
 
     private fun execSystemctl(args: List<String>): String {
         if ("--failed" in args) {
@@ -1101,59 +1607,112 @@ Características avanzadas:
         }
         val operands = args.filter { !it.startsWith("-") }
         val action = operands.firstOrNull() ?: "status"
-        val service = operands.getOrNull(1)?.removeSuffix(".service")?.let { if (it == "sshd") "ssh" else it } ?: "nginx"
-        serviceFaults[service]?.let { fault ->
-            when (action) {
-                "status" -> return """● $service.service
-     Loaded: loaded (/lib/systemd/system/$service.service; enabled)
-     Active: failed (Result: exit-code)
+        if (user != "root" && action in ROOT_ACTIONS) return denied(systemctlRefusal(action, operands.drop(1)))
+        if (action == "daemon-reload") return ""
+        val services = operands.drop(1).map(::serviceName).ifEmpty { listOf("nginx") }
+        return services.map { systemctl(action, it) }.filter { it.isNotEmpty() }.joinToString("\n")
+    }
 
-$service[4127]: ${fault.reason}"""
-                "is-active" -> return "failed"
-                "start", "restart", "reload" -> {
-                    if (!fault.isFixed(this)) {
-                        return "Job for $service.service failed because the control process exited with error code.\n" +
-                            "See \"journalctl -u $service\" for details."
-                    }
-                    serviceFaults.remove(service)
-                    return ""
-                }
-                else -> Unit
-            }
+    /** systemctl no está traducido al español: en un servidor real este aviso también sale en inglés. */
+    private fun systemctlRefusal(action: String, services: List<String>): String = when (action) {
+        "daemon-reload" -> "Failed to reload daemon: Interactive authentication required."
+        "enable", "disable", "mask", "unmask" -> "Failed to $action unit: Interactive authentication required."
+        else -> services.map(::serviceName).joinToString("\n") {
+            "Failed to $action $it.service: Interactive authentication required.\n" +
+                "See system logs and 'systemctl status $it.service' for details."
         }
+    }
+
+    private fun systemctl(action: String, service: String): String {
+        val fault = serviceFaults[service]
         return when (action) {
-            "status" -> """● $service.service - $service service daemon
-     Loaded: loaded (/lib/systemd/system/$service.service; enabled; vendor preset: enabled)
-     Active: active (running) since Wed 2026-11-18 08:00:00 UTC; 2h 15min ago
-   Main PID: 620 ($service)
-      Tasks: 3 (limit: 4658)
-     Memory: 8.5M
-     CGroup: /system.slice/$service.service
-             └─620 /usr/sbin/$service -g daemon on;"""
-            "start", "restart", "stop" -> ""
+            "status" -> serviceStatus(service)
+            "is-active" -> when {
+                isServiceUp(service) -> "active"
+                fault != null -> "failed"
+                else -> "inactive"
+            }
+            "is-enabled" -> "enabled"
+            "start", "restart", "reload" -> {
+                if (fault != null && !fault.isFixed(this)) {
+                    logFailedStart(service, fault, now())
+                    return err(
+                        "Job for $service.service failed because the control process exited with error code.\n" +
+                            "See \"systemctl status $service.service\" and \"journalctl -xeu $service.service\" for details."
+                    )
+                }
+                if (action == "restart" || !isServiceUp(service)) startService(service)
+                ""
+            }
+            "stop" -> {
+                if (service !in stoppedServices && fault == null) {
+                    stoppedServices += service
+                    processesOf(service).forEach { processTable.remove(it.pid) }
+                    serviceSince[service] = now()
+                    journal += JournalLine(now(), service, "systemd[1]: Stopped $service.service.")
+                }
+                ""
+            }
             "enable" -> "Created symlink /etc/systemd/system/multi-user.target.wants/$service.service → /lib/systemd/system/$service.service."
             "disable" -> "Removed /etc/systemd/system/multi-user.target.wants/$service.service."
-            "is-active" -> "active"
             else -> "Unit $service.$action executed."
         }
     }
 
-    private fun execJournalctl(args: List<String>): String {
-        val unitIdx = args.indexOf("-u").takeIf { it != -1 && it + 1 < args.size }
-        val unit = if (unitIdx != null) args[unitIdx + 1].removeSuffix(".service").let { if (it == "sshd") "ssh" else it } else "systemd"
-        val faults = if (unitIdx != null) serviceFaults.filterKeys { it == unit } else serviceFaults
-        if (faults.isNotEmpty()) {
-            return faults.entries.joinToString("\n") { (service, fault) ->
-                """Sep 13 00:14:02 linuxsellq systemd[1]: Starting $service.service...
-Sep 13 00:14:03 linuxsellq $service[4127]: ${fault.reason}
-Sep 13 00:14:03 linuxsellq systemd[1]: $service.service: Failed with result 'exit-code'."""
-            }
+    private fun startService(service: String) {
+        serviceFaults.remove(service)
+        stoppedServices.remove(service)
+        val time = now()
+        serviceSince[service] = time
+        MAIN_PROCESS[service]?.let { processTable.addProcess(it.copy(start = time.toPsStart(time))) }
+        if (service == "nginx" && processTable.findByPid(NGINX_WORKER.pid) == null) {
+            processTable.addProcess(NGINX_WORKER.copy(start = time.toPsStart(time)))
         }
-        return """-- Boot e7f8b91234567890abcdef1234567890 --
-Nov 18 08:00:01 linuxsellq $unit[1]: Starting service activities...
-Nov 18 08:00:05 linuxsellq $unit[1]: Service started successfully.
-Nov 18 08:15:22 linuxsellq sshd[1450]: Accepted publickey for usuario from 192.168.1.50 port 52310
-Nov 18 10:00:00 linuxsellq systemd[1]: Reached target Graphical Interface."""
+        journal += JournalLine(time, service, "systemd[1]: Starting $service.service...")
+        journal += JournalLine(time, service, "systemd[1]: Started $service.service.")
+    }
+
+    private fun serviceStatus(service: String): String {
+        val since = sinceText(serviceSince[service] ?: bootTime())
+        val fault = serviceFaults[service]
+        val process = MAIN_PROCESS[service]
+        val pid = process?.pid ?: (800 + Math.floorMod(service.hashCode(), 200))
+        val program = process?.program ?: service
+        val header = "$service.service - $service service daemon\n" +
+            "     Loaded: loaded (/lib/systemd/system/$service.service; enabled; vendor preset: enabled)\n"
+        return when {
+            fault != null -> "● ${header}     Active: failed (Result: exit-code) $since\n\n" +
+                journal.last { it.service == service && "[4127]" in it.text }.let(::journalText)
+            !isServiceUp(service) -> "○ ${header}     Active: inactive (dead)" + if (service in serviceSince) " $since" else ""
+            else -> """● ${header}     Active: active (running) $since
+   Main PID: $pid ($program)
+      Tasks: 3 (limit: 4658)
+     Memory: 8.5M
+     CGroup: /system.slice/$service.service
+             └─$pid ${process?.command ?: "/usr/sbin/$service"}"""
+        }
+    }
+
+    private fun journalText(line: JournalLine): String = "${line.time.toLogTime()} linuxsellq ${line.text}"
+
+    private fun execJournalctl(args: List<String>): String {
+        val unitIndex = args.indexOfFirst { it.startsWith("-") && !it.startsWith("--") && it.endsWith("u") }
+        val unit = args.getOrNull(unitIndex + 1)?.takeIf { unitIndex != -1 }?.let(::serviceName)
+        val boot = bootTime()
+        val lines = if (unit != null) {
+            listOf(
+                JournalLine(boot.plusSeconds(4), unit, "systemd[1]: Starting $unit.service..."),
+                JournalLine(boot.plusSeconds(5), unit, "systemd[1]: Started $unit.service.")
+            )
+        } else {
+            listOf(
+                JournalLine(boot.plusSeconds(1), "", "systemd[1]: Reached target Graphical Interface."),
+                JournalLine(boot.plusSeconds(5411), "", "sshd[1450]: Accepted publickey for usuario from 192.168.1.50 port 52310 ssh2")
+            )
+        }
+        val all = (lines + journal.filter { unit == null || it.service == unit }).sortedBy { it.time }
+        val limit = args.indexOf("-n").takeIf { it != -1 }?.let { args.getOrNull(it + 1)?.toIntOrNull() } ?: all.size
+        return all.takeLast(limit).joinToString("\n", transform = ::journalText)
     }
 
     private fun execUfw(args: List<String>): String {
@@ -1206,11 +1765,13 @@ ubuntu       24.04     5e6f7a8b9c0d   1 month ago    77.8MB"""
 
     private fun execSs(args: List<String>): String {
         val showProcesses = args.any { it.contains("p") }
-        val procCol = if (showProcesses) " users:((\"sshd\",pid=1450,fd=3))" else ""
-        return """Netid  State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process
-tcp    LISTEN  0       128            0.0.0.0:22           0.0.0.0:*      $procCol
-tcp    LISTEN  0       511            0.0.0.0:80           0.0.0.0:*      $procCol
-tcp    ESTAB   0       0        192.168.1.100:22      192.168.1.50:52310  $procCol""".trimEnd()
+        fun users(program: String, pid: Int) = if (showProcesses) " users:((\"$program\",pid=$pid,fd=3))" else ""
+        return listOfNotNull(
+            "Netid  State   Recv-Q  Send-Q   Local Address:Port    Peer Address:Port  Process",
+            "tcp    LISTEN  0       128            0.0.0.0:22           0.0.0.0:*      ${users("sshd", 450)}".takeIf { isServiceUp("ssh") },
+            "tcp    LISTEN  0       511            0.0.0.0:80           0.0.0.0:*      ${users("nginx", 620)}".takeIf { isServiceUp("nginx") },
+            "tcp    ESTAB   0       0        192.168.1.100:22      192.168.1.50:52310  ${users("sshd", 1450)}".takeIf { isServiceUp("ssh") }
+        ).joinToString("\n") { it.trimEnd() }
     }
 
     private fun execTar(args: List<String>): String {
@@ -1220,7 +1781,7 @@ tcp    ESTAB   0       0        192.168.1.100:22      192.168.1.50:52310  $procC
         val fileArg = args.getOrNull(args.indexOfFirst { it.contains("f") } + 1) ?: "archive.tar.gz"
 
         if (create) {
-            fs.touch(cwd, fileArg, "compressed_tar_data")
+            openForWriting("tar", fileArg, append = false)?.let { appendTo(it, "compressed_tar_data") } ?: return ""
             return if (verbose) "a notas.txt\na proyectos/\na proyectos/app.py" else ""
         }
         if (extract) {
@@ -1276,10 +1837,7 @@ Processing triggers for man-db (2.11.2-2) ..."""
         }
     }
 
-    private val aliases = mutableMapOf(
-        "ll" to "ls -la",
-        "la" to "ls -A"
-    )
+    private val aliases = DEFAULT_ALIASES.toMutableMap()
 
     private fun execLspci(): String = """00:00.0 Host bridge: Intel Corporation 10th Gen Core Processor
 00:02.0 VGA compatible controller: Intel Corporation UHD Graphics
@@ -1305,15 +1863,23 @@ Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"""
         val summary = flags.any { 's' in it }
         val includeFiles = flags.any { 'a' in it }
         val target = args.lastOrNull { !it.startsWith("-") && it.toIntOrNull() == null } ?: "."
+        fun sizeOf(node: VirtualNode, path: String): Long {
+            if (node !is VirtualDirectory) return node.size
+            if (!canAccess(node, READ or EXECUTE)) {
+                val message = "du: no se puede leer el directorio '$path': $DENIED"
+                if (message !in stderr.lines()) denied(message)
+                return node.size
+            }
+            return node.size + node.children.values.sumOf { sizeOf(it, "${path.trimEnd('/')}/${it.name}") }
+        }
         fun line(node: VirtualNode, path: String): String {
-            val bytes = fs.totalSize(node)
+            val bytes = sizeOf(node, path)
             return "${if (human) formatHumanSize(bytes) else (bytes / 1024).coerceAtLeast(1).toString()}\t$path"
         }
 
         val isGlob = target == "*" || target.endsWith("/*")
         val base = if (isGlob) target.dropLast(1) else target
-        val node = fs.findNode(base.ifEmpty { "." }, cwd)
-            ?: return "du: no se puede acceder a '$target': No existe el archivo o el directorio"
+        val node = locate(base.ifEmpty { "." }) ?: return pathFailure("du: no se puede acceder a '$target': $pathError")
         if (node !is VirtualDirectory) return line(node, target)
 
         val children = node.children.values.sortedBy { it.name }
@@ -1326,25 +1892,23 @@ Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"""
 
     private fun execLn(args: List<String>): String {
         val positional = args.filter { !it.startsWith("-") }
-        if (positional.size < 2) return "ln: falta operando de archivo"
+        if (positional.size < 2) return err("ln: falta operando de archivo")
         val target = positional[0]
         val linkName = positional[1]
-        val content = (fs.findNode(target, cwd) as? VirtualFile)?.content ?: "-> $target"
-        fs.touch(cwd, linkName.substringAfterLast("/"), content)
-        return "✓ Enlace creado: $linkName -> $target"
+        val content = (locate(target) as? VirtualFile)?.takeIf { canAccess(it, READ) }?.content ?: "-> $target"
+        createFile(linkName) { "ln: fallo al crear el enlace '$linkName': $it" }?.content = content
+        return ""
     }
 
-    private fun resolveTextInput(args: List<String>, stdIn: String): String {
-        val fileArg = args.lastOrNull { !it.startsWith("-") }
-        if (fileArg != null) {
-            val node = fs.findNode(fileArg, cwd) as? VirtualFile
-            if (node != null) return node.content
-        }
-        return stdIn
+    private fun resolveTextInput(cmd: String, args: List<String>, stdIn: String): String {
+        val fileArg = args.lastOrNull { !it.startsWith("-") } ?: return stdIn
+        // El último argumento puede ser un archivo o el valor de una opción
+        if (locate(fileArg) !is VirtualFile) return if (pathError == DENIED) pathFailure("$cmd: $fileArg: $DENIED") else stdIn
+        return openForReading(cmd, fileArg)?.content.orEmpty()
     }
 
     private fun execSort(args: List<String>, stdIn: String): String {
-        val input = resolveTextInput(args, stdIn)
+        val input = resolveTextInput("sort", args, stdIn)
         if (input.isBlank()) return ""
         val reverse = args.any { it.startsWith("-") && it.contains("r") }
         val numeric = args.any { it.startsWith("-") && it.contains("n") }
@@ -1367,7 +1931,7 @@ Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"""
     }
 
     private fun execUniq(args: List<String>, stdIn: String): String {
-        val input = resolveTextInput(args, stdIn)
+        val input = resolveTextInput("uniq", args, stdIn)
         if (input.isBlank()) return ""
         val countMode = args.any { it.startsWith("-") && it.contains("c") }
         val lines = input.lines().filter { it.isNotEmpty() }
@@ -1389,16 +1953,15 @@ Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"""
     }
 
     private fun execTee(args: List<String>, stdIn: String): String {
-        val append = args.any { it == "-a" }
-        val target = args.lastOrNull { !it.startsWith("-") }
-        if (target != null) {
-            handleFileRedirection(target, stdIn, append = append)
+        val append = "-a" in args || "--append" in args
+        args.filter { !it.startsWith("-") }.forEach { target ->
+            openForWriting("tee", target, append)?.let { appendTo(it, stdIn) }
         }
         return stdIn
     }
 
     private fun execCut(args: List<String>, stdIn: String): String {
-        val input = resolveTextInput(args, stdIn)
+        val input = resolveTextInput("cut", args, stdIn)
         if (input.isBlank()) return ""
         val delimIdx = args.indexOf("-d")
         val delimiter = if (delimIdx != -1 && delimIdx + 1 < args.size) {
@@ -1444,7 +2007,7 @@ ii  nginx          1.22.1-9        amd64        high performance web server"""
     private fun execWget(args: List<String>): String {
         val url = args.lastOrNull { !it.startsWith("-") } ?: "https://example.com/archivo.tar.gz"
         val fileName = url.substringAfterLast("/").ifBlank { "index.html" }
-        return """--2026-12-01 12:00:00--  $url
+        return """--${zoned(now(), "yyyy-MM-dd HH:mm:ss")}--  $url
 Connecting to host... connected.
 HTTP request sent, awaiting response... 200 OK
 Saving to: '$fileName'
@@ -1484,20 +2047,58 @@ $domain.        300     IN      A       104.26.10.228
         if (joined.contains("=")) {
             val (k, v) = joined.split("=", limit = 2)
             aliases[k.trim()] = v.trim().removeSurrounding("'").removeSurrounding("\"")
-            return "✓ Alias definido: alias ${k.trim()}='${aliases[k.trim()]}'"
+            return ""
         }
         val found = aliases[joined]
         return if (found != null) "alias $joined='$found'" else "bash: alias: $joined: no encontrado"
     }
 
+    /** Sustituye cada archivo por su versión comprimida, o al revés. Conserva el original con -k. */
     private fun execGzip(args: List<String>, decompress: Boolean): String {
-        val file = args.lastOrNull { !it.startsWith("-") } ?: "archivo.log"
-        val isDecompress = decompress || args.any { it == "-d" }
-        return if (isDecompress) {
-            "✓ Descomprimido: ${file.removeSuffix(".gz")}"
-        } else {
-            "✓ Comprimido: $file.gz (ratio de compresión 74%)"
+        val flags = args.filter { it.startsWith("-") }
+        fun has(letter: Char, long: String) = long in flags || flags.any { !it.startsWith("--") && letter in it }
+        val cmd = if (decompress) "gunzip" else "gzip"
+        val expand = decompress || has('d', "--decompress")
+        val targets = args.filter { !it.startsWith("-") }
+        if (targets.isEmpty()) return err("$cmd: falta el nombre del archivo")
+        for (target in targets) {
+            val source = if (expand && !target.endsWith(".gz") && locate(target) == null) "$target.gz" else target
+            val node = locate(source)
+            if (node is VirtualDirectory) {
+                err("$cmd: $source es un directorio -- se ignora")
+                continue
+            }
+            val file = openForReading(cmd, source) ?: continue
+            val original = file.gzipped
+            val result = if (expand) source.removeSuffix(".gz") else "$source.gz"
+            val packedSize = file.size * 26 / 100 + 25 + file.name.length
+            val needed = if (expand) original?.reportedSize else file.reportedSize?.let { packedSize }
+            val obstacle = if (has('k', "--keep")) null else removalProblem(file)
+            when {
+                expand && !source.endsWith(".gz") -> err("$cmd: $source: sufijo desconocido -- se ignora")
+                expand && original == null -> err("$cmd: $source: no está en formato gzip")
+                !expand && source.endsWith(".gz") -> err("$cmd: $source ya tiene el sufijo .gz -- no se modifica")
+                locate(result) != null && !has('f', "--force") -> err("$cmd: $result ya existe; usa -f para sobrescribirlo")
+                obstacle != null -> denied("$cmd: $source: $obstacle")
+                needed != null && needed > diskFreeBytes() -> err("$cmd: $result: $NO_SPACE")
+                else -> {
+                    val output = openForWriting(cmd, result, append = false) ?: continue
+                    if (expand) output.copyContentFrom(original!!) else {
+                        output.content = GZIP_BYTES
+                        output.reportedSize = packedSize
+                        output.gzipped = VirtualFile(file.name).also { it.copyContentFrom(file) }
+                    }
+                    output.permissions = file.permissions
+                    output.modifiedAt = file.modifiedAt
+                    if (user == "root") {
+                        output.owner = file.owner
+                        output.group = file.group
+                    }
+                    if (!has('k', "--keep")) fs.getParent(file)?.children?.remove(file.name)
+                }
+            }
         }
+        return ""
     }
 
     private fun execZip(args: List<String>, extract: Boolean): String {
@@ -1510,14 +2111,50 @@ $domain.        300     IN      A       104.26.10.228
     }
 
     private fun execStat(args: List<String>): String {
-        val target = args.lastOrNull { !it.startsWith("-") } ?: "notas.txt"
-        val node = fs.findNode(target, cwd)
-        val size = node?.size ?: 1024L
-        val type = if (node is VirtualDirectory) "directory" else "regular file"
-        return """  File: $target
-  Size: $size           Blocks: 8          IO Block: 4096   $type
-Inode: 144521      Links: 1
-Access: (0644/-rw-r--r--)  Uid: ( 1000/ usuario)   Gid: ( 1000/ usuario)"""
+        val formatIndex = args.indexOfFirst { it == "-c" || it == "--format" }
+        val format = if (formatIndex != -1) args.getOrNull(formatIndex + 1) else args.find { it.startsWith("--format=") }?.substringAfter("=")
+        val targets = args.filterIndexed { i, arg -> !arg.startsWith("-") && (formatIndex == -1 || i != formatIndex + 1) }
+        if (targets.isEmpty()) return err("stat: falta un operando")
+        return targets.mapNotNull { target ->
+            val node = locate(target)
+            if (node == null) {
+                pathFailure("stat: no se puede efectuar 'stat' sobre '$target': $pathError")
+                null
+            } else if (format != null) formatStat(format, node, target) else describeStat(node, target)
+        }.joinToString("\n")
+    }
+
+    private fun fileType(node: VirtualNode): String =
+        if (node.isDirectory) "directory" else if (node.size == 0L) "regular empty file" else "regular file"
+
+    private fun formatStat(format: String, node: VirtualNode, target: String): String =
+        Regex("%(.)").replace(format) { match ->
+            when (match.groupValues[1]) {
+                "a" -> node.permissions.toString(8)
+                "A" -> node.formatPermissions()
+                "U" -> node.owner
+                "G" -> node.group
+                "u" -> findUser(node.owner)?.getOrNull(2) ?: "?"
+                "g" -> findGroup(node.group)?.getOrNull(2) ?: "?"
+                "s" -> node.size.toString()
+                "n" -> target
+                "F" -> fileType(node)
+                "y" -> zoned(node.modifiedAt, STAT_TIME)
+                "%" -> "%"
+                else -> "?"
+            }
+        }
+
+    private fun describeStat(node: VirtualNode, target: String): String {
+        val uid = findUser(node.owner)?.getOrNull(2)
+        val gid = findGroup(node.group)?.getOrNull(2)
+        val mode = node.permissions.toString(8).padStart(4, '0')
+        val inode = 131072 + Math.floorMod(fs.pathToNode(node).hashCode(), 400000)
+        val time = zoned(node.modifiedAt, STAT_TIME)
+        return String.format("  File: %s\n  Size: %-10d Blocks: %-10d IO Block: 4096   %s\n", target, node.size, (node.size + 4095) / 4096 * 8, fileType(node)) +
+            String.format("Inode: %-11d Links: %d\n", inode, if (node.isDirectory) 2 else 1) +
+            String.format("Access: (%s/%s)  Uid: (%5s/%8s)   Gid: (%5s/%8s)\n", mode, node.formatPermissions(), uid, node.owner, gid, node.group) +
+            "Access: $time\nModify: $time\nChange: $time"
     }
 
     private fun execFile(args: List<String>): String {
@@ -1540,16 +2177,15 @@ Access: (0644/-rw-r--r--)  Uid: ( 1000/ usuario)   Gid: ( 1000/ usuario)"""
     }
 
     private fun execAwk(args: List<String>, stdIn: String): String {
-        val input = resolveTextInput(args.drop(1), stdIn)
-        if (input.isBlank()) return "✓ awk procesado correctamente."
+        val input = resolveTextInput("awk", args.drop(1), stdIn)
+        if (input.isBlank()) return ""
         return input.lines().filter { it.isNotBlank() }.take(5).joinToString("\n") { line ->
             line.trim().split(Regex("\\s+")).firstOrNull() ?: line
         }
     }
 
     private fun execSed(args: List<String>, stdIn: String): String {
-        val input = resolveTextInput(args.drop(1), stdIn)
-        return if (input.isNotBlank()) input else "✓ sed aplicado correctamente."
+        return resolveTextInput("sed", args.drop(1), stdIn)
     }
 
     private fun execKubectl(args: List<String>): String = when (args.firstOrNull()) {
@@ -1570,6 +2206,9 @@ web01 : ok=2 changed=1 unreachable=0 failed=0"""
         "web01 | SUCCESS => {\"ping\": \"pong\"}"
     }
 
+    /**
+     * Autocomplete suggestions for Tab key.
+     */
     fun getCompletions(partialLine: String): List<String> {
         val trimmed = partialLine.trimStart()
         if (trimmed.isEmpty()) return emptyList()
@@ -1584,7 +2223,7 @@ web01 : ok=2 changed=1 unreachable=0 failed=0"""
                 "ps", "top", "kill", "whoami", "uname", "df", "du", "free", "uptime",
                 "lscpu", "lsblk", "lspci", "lsusb", "date", "man", "tldr", "which",
                 "whereis", "type", "ping", "curl", "wget", "ip", "ss", "dig", "ssh",
-                "scp", "systemctl", "journalctl", "truncate", "pkill", "apt", "dpkg", "sort", "uniq", "tee", "cut", "tar", "gzip",
+                "scp", "systemctl", "journalctl", "truncate", "pkill", "chgrp", "stat", "gunzip", "apt", "dpkg", "sort", "uniq", "tee", "cut", "tar", "gzip",
                 "zip", "unzip", "alias", "export", "env", "clear", "history", "sudo"
             )
             return allCommands.filter { it.startsWith(prefix) }
@@ -1595,7 +2234,7 @@ web01 : ok=2 changed=1 unreachable=0 failed=0"""
         val pathPrefix = if (lastArg.contains("/")) lastArg.substringBeforeLast("/") else "."
         val namePrefix = if (lastArg.contains("/")) lastArg.substringAfterLast("/") else lastArg
 
-        val searchDir = (fs.findNode(pathPrefix, cwd) as? VirtualDirectory) ?: return emptyList()
+        val searchDir = (locate(pathPrefix.ifEmpty { "/" }) as? VirtualDirectory)?.takeIf { canAccess(it, READ) } ?: return emptyList()
         return searchDir.children.keys
             .filter { it.startsWith(namePrefix) }
             .map { name ->
@@ -1608,6 +2247,44 @@ web01 : ok=2 changed=1 unreachable=0 failed=0"""
         const val BYTES_PER_GB = 1024L * 1024 * 1024
         const val DISK_TOTAL_GB = 49L
         const val DISK_BASE_GB = 14L
-        val SYMBOLIC_MODE = Regex("([ugoa]*)([+=-])([rwx]*)")
+        const val KERNEL = "6.6.137-amd64"
+        const val READ = 4
+        const val WRITE = 2
+        const val EXECUTE = 1
+        const val UMASK = 0x12 // 022
+        const val NOT_FOUND = "No existe el archivo o el directorio"
+        const val DENIED = "Permiso denegado"
+        const val NOT_PERMITTED = "Operación no permitida"
+        const val NO_SPACE = "No queda espacio en el dispositivo"
+        const val STAT_TIME = "yyyy-MM-dd HH:mm:ss.000000000 xx"
+        const val GZIP_BYTES = "\u001F\uFFFD\b\uFFFD\uFFFDg\uFFFD\u0003\uFFFD\uFFFD\uFFFD"
+        val OCTAL_MODE = Regex("[0-7]{1,4}")
+        val SYMBOLIC_MODE = Regex("([ugoa]*)([+=-])([rwxXst]*)")
+        val REDIRECTION = Regex("([012&]?)(>>|>|<)\\s*(&[12]|\"[^\"]*\"|'[^']*'|[^\\s<>|&]*)")
+        val SHELL_ONLY = setOf("cd", "export", "alias", "unalias", "source", ".", "history", "type", "jobs", "fg", "bg")
+        val ROOT_ACTIONS = setOf("start", "stop", "restart", "reload", "enable", "disable", "mask", "unmask", "daemon-reload")
+        val SIGNALS = listOf(
+            "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM",
+            "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"
+        )
+        val DEFAULT_ALIASES = mapOf(
+            "ll" to "ls -la",
+            "la" to "ls -A"
+        )
+        val DEFAULT_ENV = mapOf(
+        "USER" to "usuario",
+        "HOME" to "/home/usuario",
+        "SHELL" to "/bin/bash",
+        "TERM" to "xterm-256color",
+        "LANG" to "es_ES.UTF-8",
+        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        )
+        /** Proceso principal de cada servicio que aparece en 'ps'. Vuelve con el servicio al arrancarlo. */
+        val MAIN_PROCESS = mapOf(
+            "rsyslog" to VirtualProcess(340, "root", 0.1, 0.2, 224100, 5200, "?", "Ssl", "", "0:00", "/usr/sbin/rsyslogd -n"),
+            "ssh" to VirtualProcess(450, "root", 0.0, 0.3, 14800, 7100, "?", "Ss", "", "0:00", "sshd: /usr/sbin/sshd -D"),
+            "nginx" to VirtualProcess(620, "root", 0.0, 0.5, 54200, 12400, "?", "Ss", "", "0:00", "nginx: master process /usr/sbin/nginx")
+        )
+        val NGINX_WORKER = VirtualProcess(621, "www-data", 0.2, 0.6, 55100, 14200, "?", "S", "", "0:00", "nginx: worker process")
     }
 }

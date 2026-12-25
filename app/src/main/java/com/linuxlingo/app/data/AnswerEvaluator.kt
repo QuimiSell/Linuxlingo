@@ -22,6 +22,9 @@ interface IQuestionStrategy {
     ): EvaluationResult
 }
 
+private fun simulate(command: String, isCorrect: Boolean, context: String = ""): String =
+    if (isCorrect) TerminalSimulator.runAccepted(command, context) else TerminalSimulator.runCommand(command, context)
+
 class TheoryStrategy : IQuestionStrategy {
     override fun canHandle(type: QuestionType) = type == QuestionType.THEORY
     override fun evaluate(
@@ -62,7 +65,7 @@ class AssembleCommandStrategy : IQuestionStrategy {
         if (assembledCmd.isBlank()) return EvaluationResult(isCorrect = false)
 
         val isCorrect = CommandValidator.isCorrect(assembledCmd, question.acceptedCommands)
-        val rawOutput = TerminalSimulator.runCommand(assembledCmd)
+        val rawOutput = simulate(assembledCmd, isCorrect)
         val finalOutput = when {
             rawOutput.isNotBlank() && !rawOutput.startsWith("bash: ") -> rawOutput
             isCorrect -> if (rawOutput.isNotBlank()) rawOutput else "✓ Comando ejecutado con éxito (código de salida: 0)"
@@ -84,12 +87,8 @@ class TypeCommandStrategy : IQuestionStrategy {
         val trimmed = commandInput.trim()
         if (trimmed.isBlank()) return EvaluationResult(isCorrect = false)
 
-        val rawOutput = if (question.simulationContext.isNotBlank()) {
-            TerminalSimulator.runCommand(trimmed, question.simulationContext)
-        } else {
-            TerminalSimulator.runCommand(trimmed)
-        }
         val isCorrect = CommandValidator.isCorrect(trimmed, question.acceptedCommands)
+        val rawOutput = simulate(trimmed, isCorrect, question.simulationContext)
         val finalOutput = when {
             rawOutput.isNotBlank() && !rawOutput.startsWith("bash: ") -> rawOutput
             isCorrect -> if (rawOutput.isNotBlank()) rawOutput else "✓ Comando válido (código de salida: 0)"
@@ -115,7 +114,7 @@ class FillFlagStrategy : IQuestionStrategy {
                 CommandValidator.isCorrect(trimmed, question.acceptedCommands)
         val prefix = if (question.fillFlagPrefix.trim() == "$" || question.fillFlagPrefix.isBlank()) "" else question.fillFlagPrefix
         val fullCommand = "$prefix$trimmed"
-        val rawOutput = TerminalSimulator.runCommand(fullCommand)
+        val rawOutput = simulate(fullCommand, isCorrect)
         val finalOutput = when {
             rawOutput.isNotBlank() && !rawOutput.startsWith("bash: ") -> rawOutput
             isCorrect -> if (rawOutput.isNotBlank()) rawOutput else "✓ Sintaxis aplicada correctamente (código de salida: 0)"

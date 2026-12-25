@@ -1,5 +1,16 @@
 package com.linuxlingo.app.engine.terminal
 
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
+private val MONTH_DAY = DateTimeFormatter.ofPattern("MMMdd", Locale.US)
+
+/** Columna START de 'ps': la hora, o el día si arrancó hace 24 horas o más. */
+fun LocalDateTime.toPsStart(now: LocalDateTime): String =
+    format(if (plusDays(1).isAfter(now)) HOUR_MINUTE else MONTH_DAY)
+
 data class VirtualProcess(
     val pid: Int,
     val user: String,
@@ -8,12 +19,19 @@ data class VirtualProcess(
     val vsz: Int,
     val rss: Int,
     val tty: String,
-    val stat: String,
+    var stat: String,
     val start: String,
     val time: String,
     val command: String,
     val isProtected: Boolean = false
-)
+) {
+    /** Nombre corto del programa, el que muestran 'top' y 'pgrep' y con el que comparan 'pkill' y 'killall'. */
+    val program: String
+        get() = command.substringBefore(' ').substringAfterLast('/').trim(':', '-', '[', ']')
+
+    /** CPU que gastaba antes de quedar detenido con SIGSTOP. */
+    var cpuBeforeStop: Double? = null
+}
 
 class VirtualProcessTable {
 
@@ -23,17 +41,22 @@ class VirtualProcessTable {
         reset()
     }
 
-    fun reset() {
+    /** Los servicios arrancaron en [boot]; la sesión del usuario empezó en [login]. */
+    fun reset(
+        boot: LocalDateTime = LocalDateTime.now().minusDays(1).withHour(8).withMinute(0),
+        login: LocalDateTime = LocalDateTime.now()
+    ) {
+        val started = boot.toPsStart(login)
         processes.clear()
         processes.addAll(
             listOf(
-                VirtualProcess(1, "root", 0.0, 0.4, 168240, 11520, "?", "Ss", "08:00", "0:02", "/sbin/init splash", isProtected = true),
-                VirtualProcess(2, "root", 0.0, 0.0, 0, 0, "?", "S", "08:00", "0:00", "[kthreadd]", isProtected = true),
-                VirtualProcess(340, "root", 0.1, 0.2, 224100, 5200, "?", "Ssl", "08:01", "0:01", "/usr/sbin/rsyslogd -n", isProtected = false),
-                VirtualProcess(450, "root", 0.0, 0.3, 14800, 7100, "?", "Ss", "08:05", "0:00", "sshd: /usr/sbin/sshd -D", isProtected = false),
-                VirtualProcess(620, "root", 0.0, 0.5, 54200, 12400, "?", "Ss", "09:00", "0:00", "nginx: master process /usr/sbin/nginx", isProtected = false),
-                VirtualProcess(621, "www-data", 0.2, 0.6, 55100, 14200, "?", "S", "09:00", "0:03", "nginx: worker process", isProtected = false),
-                VirtualProcess(1010, "usuario", 0.0, 0.4, 18500, 9500, "pts/0", "Ss", "09:30", "0:00", "-bash", isProtected = true)
+                VirtualProcess(1, "root", 0.0, 0.4, 168240, 11520, "?", "Ss", started, "0:02", "/sbin/init splash", isProtected = true),
+                VirtualProcess(2, "root", 0.0, 0.0, 0, 0, "?", "S", started, "0:00", "[kthreadd]", isProtected = true),
+                VirtualProcess(340, "root", 0.1, 0.2, 224100, 5200, "?", "Ssl", started, "0:01", "/usr/sbin/rsyslogd -n", isProtected = false),
+                VirtualProcess(450, "root", 0.0, 0.3, 14800, 7100, "?", "Ss", started, "0:00", "sshd: /usr/sbin/sshd -D", isProtected = false),
+                VirtualProcess(620, "root", 0.0, 0.5, 54200, 12400, "?", "Ss", started, "0:00", "nginx: master process /usr/sbin/nginx", isProtected = false),
+                VirtualProcess(621, "www-data", 0.2, 0.6, 55100, 14200, "?", "S", started, "0:03", "nginx: worker process", isProtected = false),
+                VirtualProcess(1010, "usuario", 0.0, 0.4, 18500, 9500, "pts/0", "Ss", login.toPsStart(login), "0:00", "-bash", isProtected = true)
             )
         )
     }
@@ -45,15 +68,31 @@ class VirtualProcessTable {
     fun addProcess(process: VirtualProcess) {
         processes.removeIf { it.pid == process.pid }
         processes.add(process)
+        processes.sortBy { it.pid }
     }
 
-    fun killProcess(pid: Int, signal: Int = 15): Pair<Boolean, String> {
-        val proc = findByPid(pid) ?: return Pair(false, "kill: ($pid) - No such process")
-        if (proc.isProtected && signal != 0) {
-            return Pair(false, "kill: ($pid) - Operation not permitted (protected system process)")
+    fun remove(pid: Int) {
+        processes.removeIf { it.pid == pid }
+    }
+
+    /** Entrega una señal ya autorizada. Solo algunas terminan el proceso: la 0 pregunta si existe y la 19 lo detiene. */
+    fun signal(process: VirtualProcess, signal: Int) {
+        when (signal) {
+            0, SIGCHLD, SIGURG, SIGWINCH -> Unit
+            SIGSTOP, SIGTSTP -> if (process.cpuBeforeStop == null) {
+                process.cpuBeforeStop = process.cpu
+                process.cpu = 0.0
+                process.stat = "T"
+            }
+            SIGCONT -> process.cpuBeforeStop?.let {
+                process.cpu = it
+                process.cpuBeforeStop = null
+                process.stat = "R"
+            }
+            // Los demonios releen su configuración con SIGHUP en vez de terminar
+            SIGHUP -> if (process.program !in RELOAD_ON_HUP) remove(process.pid)
+            else -> remove(process.pid)
         }
-        processes.remove(proc)
-        return Pair(true, "")
     }
 
     fun formatPs(aux: Boolean = false): String {
@@ -74,5 +113,16 @@ class VirtualProcessTable {
             }
             "$header\n$rows"
         }
+    }
+
+    private companion object {
+        const val SIGHUP = 1
+        const val SIGCHLD = 17
+        const val SIGCONT = 18
+        const val SIGSTOP = 19
+        const val SIGTSTP = 20
+        const val SIGURG = 23
+        const val SIGWINCH = 28
+        val RELOAD_ON_HUP = setOf("nginx", "sshd", "rsyslogd", "postgres")
     }
 }
